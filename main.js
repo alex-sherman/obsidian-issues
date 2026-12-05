@@ -42,7 +42,7 @@ __export(exports_main, {
   default: () => ObsidianIssuesPlugin
 });
 module.exports = __toCommonJS(exports_main);
-var import_obsidian5 = require("obsidian");
+var import_obsidian6 = require("obsidian");
 
 // src/parser.ts
 var TASK_LINE_RE = /^(\s*(?:[-*+]|\d+\.)\s+\[([ xX])\]\s+)(.*)$/;
@@ -196,6 +196,9 @@ function formatMintedTag(id, format, priority) {
   if (format === "paren")
     return `(${inner})`;
   return priority ? `*(${inner})*` : `#${id}`;
+}
+function isTaskLine(line) {
+  return TASK_LINE_RE.test(line);
 }
 function computeMintInsertion(line, cursorCh, tag) {
   const listMatch = TASK_LINE_RE.exec(line) || BULLET_LINE_RE.exec(line);
@@ -368,6 +371,20 @@ class IssueIndex {
     const key = normalizeFolderPath(folder).toLowerCase();
     return this.byTracker.get(key)?.size ?? 0;
   }
+  getIssuesForFolder(folder) {
+    if (folder !== undefined) {
+      const key = normalizeFolderPath(folder).toLowerCase();
+      const map = this.byTracker.get(key);
+      return map ? Array.from(map.values(), (e) => e.def) : [];
+    }
+    const all = [];
+    for (const map of this.byTracker.values()) {
+      for (const entry of map.values()) {
+        all.push(entry.def);
+      }
+    }
+    return all;
+  }
   getDefinitionAtLine(filePath, line) {
     const entries = this.byFile.get(filePath);
     if (!entries)
@@ -382,10 +399,86 @@ class IssueIndex {
   }
 }
 
-// src/livePreview.ts
-var import_state = require("@codemirror/state");
-var import_view = require("@codemirror/view");
+// src/issuesView.ts
+var import_obsidian2 = require("obsidian");
+
+// src/filter.ts
+function priorityRank(priority, order) {
+  if (!priority)
+    return order.length + 1;
+  const first = (priority.split(",")[0] ?? priority).trim().toLowerCase();
+  const idx = order.findIndex((p) => p.trim().toLowerCase() === first);
+  return idx === -1 ? order.length : idx;
+}
+function filterAndSortIssues(issues, opts) {
+  const q = opts.search.trim().toLowerCase();
+  const prioFilter = opts.priority.trim().toLowerCase();
+  const filtered = issues.filter((issue) => {
+    if (opts.status === "open" && issue.checked)
+      return false;
+    if (opts.status === "done" && !issue.checked)
+      return false;
+    if (prioFilter) {
+      const issuePrio = (issue.priority ?? "").trim().toLowerCase();
+      const firstToken = (issuePrio.split(",")[0] ?? "").trim();
+      if (issuePrio !== prioFilter && firstToken !== prioFilter)
+        return false;
+    }
+    if (q) {
+      const haystack = `${issue.prefix}#${issue.id} #${issue.id} ${issue.priority ?? ""} ${issue.title} ${issue.filePath}`.toLowerCase();
+      if (!haystack.includes(q))
+        return false;
+    }
+    return true;
+  });
+  filtered.sort((a, b) => {
+    switch (opts.sort) {
+      case "id-asc":
+        return a.id - b.id;
+      case "id-desc":
+        return b.id - a.id;
+      case "priority": {
+        const diff = priorityRank(a.priority, opts.priorityOrder) - priorityRank(b.priority, opts.priorityOrder);
+        return diff !== 0 ? diff : b.id - a.id;
+      }
+      case "file": {
+        const fileCmp = a.filePath.localeCompare(b.filePath);
+        return fileCmp !== 0 ? fileCmp : a.line - b.line;
+      }
+    }
+  });
+  return filtered;
+}
+function setCheckboxOnLine(line, checked) {
+  const m = /^(\s*(?:[-*+]|\d+\.)\s+\[)([ xX])(\]\s+.*)$/.exec(line);
+  if (!m)
+    return null;
+  return `${m[1]}${checked ? "x" : " "}${m[3]}`;
+}
+function getCheckboxCharIndex(line) {
+  const m = /^(\s*(?:[-*+]|\d+\.)\s+\[)([ xX])(\]\s+)/.exec(line);
+  return m ? m[1].length : -1;
+}
+
+// src/navigation.ts
 var import_obsidian = require("obsidian");
+async function navigateToIssue(app, def, openInNewLeaf = false) {
+  const abstractFile = app.vault.getAbstractFileByPath(def.filePath);
+  if (!(abstractFile instanceof import_obsidian.TFile)) {
+    new import_obsidian.Notice(`Issue #${def.id} file not found: ${def.filePath}`);
+    return;
+  }
+  const leaf = app.workspace.getLeaf(openInNewLeaf ? "tab" : false);
+  await leaf.openFile(abstractFile, {
+    active: true,
+    eState: { line: def.line }
+  });
+  if (leaf.view instanceof import_obsidian.MarkdownView && leaf.view.getMode() === "source") {
+    const pos = { line: def.line, ch: 0 };
+    leaf.view.editor.setCursor(pos);
+    leaf.view.editor.scrollIntoView({ from: pos, to: pos }, true);
+  }
+}
 
 // src/popover.ts
 function priorityClassName(priority) {
@@ -500,7 +593,418 @@ class IssuePopoverManager {
   }
 }
 
+// src/issuesView.ts
+var ISSUES_VIEW_TYPE = "obsidian-issues-view";
+var ALL_FOLDERS_VALUE = "__ALL__";
+
+class IssuesView extends import_obsidian2.ItemView {
+  plugin;
+  selectedFolder = ALL_FOLDERS_VALUE;
+  statusFilter = "open";
+  priorityFilter = "";
+  sortMode = "id-desc";
+  searchQuery = "";
+  unsubscribeIndex = null;
+  undoStack = [];
+  redoStack = [];
+  folderSelectEl = null;
+  prioritySelectEl = null;
+  summaryEl = null;
+  listEl = null;
+  statusButtons = new Map;
+  constructor(leaf, plugin) {
+    super(leaf);
+    this.plugin = plugin;
+  }
+  getViewType() {
+    return ISSUES_VIEW_TYPE;
+  }
+  getDisplayText() {
+    return "Issues";
+  }
+  getIcon() {
+    return "list-todo";
+  }
+  async onOpen() {
+    this.pickInitialFolder();
+    this.buildLayout();
+    this.renderList();
+    this.unsubscribeIndex = this.plugin.index.onChange(() => {
+      this.syncFolderOptions();
+      this.renderList();
+    });
+    this.registerDomEvent(document, "keydown", (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey)
+        return;
+      if (this.app.workspace.getActiveViewOfType(IssuesView) !== this)
+        return;
+      const activeEl = document.activeElement;
+      if (activeEl instanceof HTMLInputElement && activeEl.type !== "checkbox") {
+        return;
+      }
+      if (activeEl instanceof HTMLTextAreaElement)
+        return;
+      const key = e.key.toLowerCase();
+      if (key === "z" && !e.shiftKey) {
+        if (this.undoStack.length > 0) {
+          e.preventDefault();
+          this.undoLastToggle();
+        }
+      } else if (key === "z" && e.shiftKey || key === "y") {
+        if (this.redoStack.length > 0) {
+          e.preventDefault();
+          this.redoLastToggle();
+        }
+      }
+    });
+  }
+  async onClose() {
+    this.unsubscribeIndex?.();
+    this.unsubscribeIndex = null;
+    this.contentEl.empty();
+  }
+  refresh() {
+    this.syncFolderOptions();
+    this.renderList();
+  }
+  pickInitialFolder() {
+    const trackers = this.plugin.settings.trackers;
+    if (trackers.length === 0) {
+      this.selectedFolder = ALL_FOLDERS_VALUE;
+      return;
+    }
+    const activeFile = this.app.workspace.getActiveFile();
+    if (activeFile) {
+      const activeTracker = findTrackerForFile(activeFile.path, trackers);
+      if (activeTracker) {
+        this.selectedFolder = normalizeFolderPath(activeTracker.folder);
+        return;
+      }
+    }
+    this.selectedFolder = normalizeFolderPath(trackers[0].folder);
+  }
+  buildLayout() {
+    const root = this.contentEl;
+    root.empty();
+    root.addClass("oi-view");
+    const controls = root.createDiv({ cls: "oi-view-controls" });
+    const folderRow = controls.createDiv({ cls: "oi-view-row" });
+    this.folderSelectEl = folderRow.createEl("select", { cls: "dropdown oi-view-select-folder" });
+    this.folderSelectEl.addEventListener("change", () => {
+      this.selectedFolder = this.folderSelectEl?.value ?? ALL_FOLDERS_VALUE;
+      this.priorityFilter = "";
+      this.renderList();
+    });
+    const rescanBtn = folderRow.createEl("button", {
+      cls: "clickable-icon oi-view-icon-btn",
+      attr: { "aria-label": "Rescan issue folders" },
+      text: "↻"
+    });
+    rescanBtn.addEventListener("click", async () => {
+      await this.plugin.rescanAll();
+      this.refresh();
+    });
+    const searchRow = controls.createDiv({ cls: "oi-view-row" });
+    const searchInput = searchRow.createEl("input", {
+      cls: "oi-view-search",
+      type: "search",
+      placeholder: "Filter by #ID, title, priority, or file..."
+    });
+    searchInput.value = this.searchQuery;
+    searchInput.addEventListener("input", () => {
+      this.searchQuery = searchInput.value;
+      this.renderList();
+    });
+    const filterRow = controls.createDiv({ cls: "oi-view-row oi-view-filter-row" });
+    const pillGroup = filterRow.createDiv({ cls: "oi-status-pills" });
+    this.statusButtons.clear();
+    for (const status of ["open", "done", "all"]) {
+      const btn = pillGroup.createEl("button", {
+        cls: "oi-status-pill",
+        text: status[0].toUpperCase() + status.slice(1)
+      });
+      btn.addEventListener("click", () => {
+        this.statusFilter = status;
+        this.updateStatusPills();
+        this.renderList();
+      });
+      this.statusButtons.set(status, btn);
+    }
+    this.updateStatusPills();
+    this.prioritySelectEl = filterRow.createEl("select", { cls: "dropdown oi-view-select-sm" });
+    this.prioritySelectEl.addEventListener("change", () => {
+      this.priorityFilter = this.prioritySelectEl?.value ?? "";
+      this.renderList();
+    });
+    const sortSelect = filterRow.createEl("select", { cls: "dropdown oi-view-select-sm" });
+    const sortOptions = [
+      ["id-desc", "Newest #"],
+      ["id-asc", "Oldest #"],
+      ["priority", "Priority"],
+      ["file", "By file"]
+    ];
+    for (const [val, label] of sortOptions) {
+      const opt = sortSelect.createEl("option", { value: val, text: label });
+      if (val === this.sortMode)
+        opt.selected = true;
+    }
+    sortSelect.addEventListener("change", () => {
+      this.sortMode = sortSelect.value;
+      this.renderList();
+    });
+    this.summaryEl = controls.createDiv({ cls: "oi-view-summary" });
+    this.listEl = root.createDiv({ cls: "oi-view-list" });
+    this.syncFolderOptions();
+  }
+  updateStatusPills() {
+    for (const [status, btn] of this.statusButtons) {
+      btn.toggleClass("is-active", status === this.statusFilter);
+    }
+  }
+  syncFolderOptions() {
+    const select = this.folderSelectEl;
+    if (!select)
+      return;
+    const trackers = this.plugin.settings.trackers;
+    select.empty();
+    if (trackers.length === 0) {
+      select.createEl("option", { value: ALL_FOLDERS_VALUE, text: "No tracked folders" });
+      this.selectedFolder = ALL_FOLDERS_VALUE;
+      return;
+    }
+    if (trackers.length > 1) {
+      select.createEl("option", { value: ALL_FOLDERS_VALUE, text: "All tracked folders" });
+    }
+    const validFolders = new Set;
+    for (const t of trackers) {
+      const norm = normalizeFolderPath(t.folder);
+      validFolders.add(norm);
+      const count = this.plugin.index.getCountForFolder(norm);
+      const label = `${t.prefix || norm || "Vault"} (${count})`;
+      select.createEl("option", { value: norm, text: label });
+    }
+    if (this.selectedFolder !== ALL_FOLDERS_VALUE && !validFolders.has(this.selectedFolder)) {
+      this.selectedFolder = trackers.length === 1 ? normalizeFolderPath(trackers[0].folder) : ALL_FOLDERS_VALUE;
+    } else if (trackers.length === 1) {
+      this.selectedFolder = normalizeFolderPath(trackers[0].folder);
+    }
+    select.value = this.selectedFolder;
+  }
+  syncPriorityOptions(folderIssues) {
+    const select = this.prioritySelectEl;
+    if (!select)
+      return;
+    const seen = new Set;
+    for (const p of this.plugin.settings.priorities) {
+      if (p.trim())
+        seen.add(p.trim());
+    }
+    for (const issue of folderIssues) {
+      if (issue.priority) {
+        const first = (issue.priority.split(",")[0] ?? issue.priority).trim();
+        if (first)
+          seen.add(first);
+      }
+    }
+    const prev = this.priorityFilter;
+    select.empty();
+    select.createEl("option", { value: "", text: "All labels" });
+    for (const label of seen) {
+      select.createEl("option", { value: label, text: label });
+    }
+    if (prev && Array.from(seen).some((s) => s.toLowerCase() === prev.toLowerCase())) {
+      select.value = prev;
+    } else {
+      this.priorityFilter = "";
+      select.value = "";
+    }
+  }
+  renderList() {
+    if (!this.listEl || !this.summaryEl)
+      return;
+    const trackers = this.plugin.settings.trackers;
+    if (trackers.length === 0) {
+      this.summaryEl.setText("");
+      this.listEl.empty();
+      this.listEl.createDiv({
+        cls: "oi-view-empty",
+        text: "Add a tracked folder in Settings → Obsidian Issues to view issues here."
+      });
+      return;
+    }
+    const folderArg = this.selectedFolder === ALL_FOLDERS_VALUE ? undefined : this.selectedFolder;
+    const rawIssues = this.plugin.index.getIssuesForFolder(folderArg);
+    this.syncPriorityOptions(rawIssues);
+    const visible = filterAndSortIssues(rawIssues, {
+      status: this.statusFilter,
+      priority: this.priorityFilter,
+      search: this.searchQuery,
+      sort: this.sortMode,
+      priorityOrder: this.plugin.settings.priorities
+    });
+    const openCount = rawIssues.filter((i) => !i.checked).length;
+    const doneCount = rawIssues.length - openCount;
+    this.summaryEl.setText(`Showing ${visible.length} of ${rawIssues.length} (${openCount} open, ${doneCount} done)`);
+    this.listEl.empty();
+    if (visible.length === 0) {
+      this.listEl.createDiv({
+        cls: "oi-view-empty",
+        text: "No issues match the current filter."
+      });
+      return;
+    }
+    const showPrefix = this.selectedFolder === ALL_FOLDERS_VALUE && trackers.length > 1;
+    let lastFileGroup = "";
+    for (const issue of visible) {
+      if (this.sortMode === "file" && issue.filePath !== lastFileGroup) {
+        lastFileGroup = issue.filePath;
+        this.listEl.createDiv({
+          cls: "oi-view-group-header",
+          text: issue.filePath
+        });
+      }
+      this.renderIssueRow(this.listEl, issue, showPrefix);
+    }
+  }
+  renderIssueRow(container, issue, showPrefix) {
+    const row = container.createDiv({
+      cls: `oi-view-item${issue.checked ? " is-checked" : ""}`
+    });
+    if (isTaskLine(issue.rawLine)) {
+      const cb = row.createEl("input", {
+        type: "checkbox",
+        cls: "task-list-item-checkbox oi-view-checkbox"
+      });
+      cb.checked = issue.checked;
+      cb.addEventListener("click", (e) => {
+        e.stopPropagation();
+      });
+      cb.addEventListener("change", () => {
+        this.toggleIssueCheckbox(issue);
+      });
+    } else {
+      row.createSpan({ cls: "oi-view-bullet", text: "•" });
+    }
+    const body = row.createDiv({ cls: "oi-view-item-body" });
+    const topLine = body.createDiv({ cls: "oi-view-item-top" });
+    topLine.createSpan({
+      cls: "oi-view-item-id",
+      text: showPrefix ? `${issue.prefix}#${issue.id}` : `#${issue.id}`
+    });
+    if (issue.priority) {
+      topLine.createSpan({
+        cls: `oi-issue-priority ${priorityClassName(issue.priority)}`,
+        text: issue.priority
+      });
+    }
+    const fileName = issue.filePath.split("/").pop() || issue.filePath;
+    topLine.createSpan({
+      cls: "oi-view-item-file",
+      text: `${fileName}:${issue.line + 1}`,
+      attr: { title: `${issue.filePath}:${issue.line + 1}` }
+    });
+    body.createDiv({
+      cls: "oi-view-item-title",
+      text: issue.title || "(untitled issue)"
+    });
+    row.addEventListener("click", (e) => {
+      navigateToIssue(this.app, issue, e.ctrlKey || e.metaKey);
+    });
+    row.addEventListener("mousedown", (e) => {
+      if (e.button === 1) {
+        e.preventDefault();
+        navigateToIssue(this.app, issue, true);
+      }
+    });
+  }
+  async toggleIssueCheckbox(issue) {
+    const nextChecked = !issue.checked;
+    const applied = await this.applyCheckboxState(issue.filePath, issue.line, nextChecked);
+    if (!applied)
+      return;
+    this.undoStack.push({
+      trackerFolder: issue.trackerFolder,
+      issueId: issue.id,
+      filePath: issue.filePath,
+      line: issue.line,
+      prevChecked: issue.checked,
+      nextChecked
+    });
+    if (this.undoStack.length > 50) {
+      this.undoStack.shift();
+    }
+    this.redoStack = [];
+  }
+  async undoLastToggle() {
+    const entry = this.undoStack.pop();
+    if (!entry)
+      return;
+    const current = this.plugin.index.resolve(entry.issueId, entry.filePath);
+    const filePath = current?.filePath ?? entry.filePath;
+    const line = current?.line ?? entry.line;
+    const applied = await this.applyCheckboxState(filePath, line, entry.prevChecked);
+    if (applied) {
+      this.redoStack.push({ ...entry, filePath, line });
+      new import_obsidian2.Notice(`Undid #${entry.issueId} (${entry.prevChecked ? "Done" : "Open"})`);
+    }
+  }
+  async redoLastToggle() {
+    const entry = this.redoStack.pop();
+    if (!entry)
+      return;
+    const current = this.plugin.index.resolve(entry.issueId, entry.filePath);
+    const filePath = current?.filePath ?? entry.filePath;
+    const line = current?.line ?? entry.line;
+    const applied = await this.applyCheckboxState(filePath, line, entry.nextChecked);
+    if (applied) {
+      this.undoStack.push({ ...entry, filePath, line });
+      new import_obsidian2.Notice(`Redid #${entry.issueId} (${entry.nextChecked ? "Done" : "Open"})`);
+    }
+  }
+  async applyCheckboxState(filePath, line, checked) {
+    let openView = null;
+    this.app.workspace.iterateAllLeaves((leaf) => {
+      if (!openView && leaf.view instanceof import_obsidian2.MarkdownView && leaf.view.file?.path === filePath && leaf.view.getMode() === "source") {
+        openView = leaf.view;
+      }
+    });
+    if (openView) {
+      const editor = openView.editor;
+      const currentLine = editor.getLine(line);
+      const ch = getCheckboxCharIndex(currentLine);
+      if (ch !== -1) {
+        editor.replaceRange(checked ? "x" : " ", { line, ch }, { line, ch: ch + 1 });
+        return true;
+      }
+    }
+    const file = this.app.vault.getAbstractFileByPath(filePath);
+    if (!(file instanceof import_obsidian2.TFile))
+      return false;
+    let changed = false;
+    await this.app.vault.process(file, (content) => {
+      const eol = content.includes(`\r
+`) ? `\r
+` : `
+`;
+      const lines = content.split(/\r?\n/);
+      const current = lines[line];
+      if (current === undefined)
+        return content;
+      const updated = setCheckboxOnLine(current, checked);
+      if (!updated)
+        return content;
+      lines[line] = updated;
+      changed = true;
+      return lines.join(eol);
+    });
+    return changed;
+  }
+}
+
 // src/livePreview.ts
+var import_state = require("@codemirror/state");
+var import_view = require("@codemirror/view");
+var import_obsidian3 = require("obsidian");
 class IssueDefWidget extends import_view.WidgetType {
   id;
   priority;
@@ -554,7 +1058,7 @@ function selectionOverlaps(state, from, to) {
 }
 function getSourceFilePath(state) {
   try {
-    const info = state.field(import_obsidian.editorInfoField, false);
+    const info = state.field(import_obsidian3.editorInfoField, false);
     return info?.file?.path ?? "";
   } catch {
     return "";
@@ -562,7 +1066,7 @@ function getSourceFilePath(state) {
 }
 function isLivePreview(state) {
   try {
-    return Boolean(state.field(import_obsidian.editorLivePreviewField, false));
+    return Boolean(state.field(import_obsidian3.editorLivePreviewField, false));
   } catch {
     return false;
   }
@@ -678,16 +1182,16 @@ function createLivePreviewExtension(index, getTrackers, onNavigate, popover) {
 }
 
 // src/mint.ts
-var import_obsidian2 = require("obsidian");
+var import_obsidian4 = require("obsidian");
 async function mintIssueAtCursor(editor, view, ctx, priority) {
   const file = view.file;
   if (!file) {
-    new import_obsidian2.Notice("No active file.");
+    new import_obsidian4.Notice("No active file.");
     return null;
   }
   const tracker = findTrackerForFile(file.path, ctx.settings.trackers);
   if (!tracker) {
-    new import_obsidian2.Notice(`No issue tracker configured for "${file.path}". Add its folder in Obsidian Issues settings.`);
+    new import_obsidian4.Notice(`No issue tracker configured for "${file.path}". Add its folder in Obsidian Issues settings.`);
     return null;
   }
   const mintedId = ctx.index.allocateNextId(tracker);
@@ -701,7 +1205,7 @@ async function mintIssueAtCursor(editor, view, ctx, priority) {
   return mintedId;
 }
 
-class PriorityPickerModal extends import_obsidian2.FuzzySuggestModal {
+class PriorityPickerModal extends import_obsidian4.FuzzySuggestModal {
   priorities;
   onSelect;
   constructor(app, priorities, onSelect) {
@@ -718,26 +1222,6 @@ class PriorityPickerModal extends import_obsidian2.FuzzySuggestModal {
   }
   onChooseItem(item) {
     this.onSelect(item === "None" ? undefined : item);
-  }
-}
-
-// src/navigation.ts
-var import_obsidian3 = require("obsidian");
-async function navigateToIssue(app, def, openInNewLeaf = false) {
-  const abstractFile = app.vault.getAbstractFileByPath(def.filePath);
-  if (!(abstractFile instanceof import_obsidian3.TFile)) {
-    new import_obsidian3.Notice(`Issue #${def.id} file not found: ${def.filePath}`);
-    return;
-  }
-  const leaf = app.workspace.getLeaf(openInNewLeaf ? "tab" : false);
-  await leaf.openFile(abstractFile, {
-    active: true,
-    eState: { line: def.line }
-  });
-  if (leaf.view instanceof import_obsidian3.MarkdownView && leaf.view.getMode() === "source") {
-    const pos = { line: def.line, ch: 0 };
-    leaf.view.editor.setCursor(pos);
-    leaf.view.editor.scrollIntoView({ from: pos, to: pos }, true);
   }
 }
 
@@ -843,8 +1327,8 @@ function createReadingViewPostProcessor(index, getTrackers, onNavigate, popover)
 }
 
 // src/settings.ts
-var import_obsidian4 = require("obsidian");
-class FolderSuggestModal extends import_obsidian4.FuzzySuggestModal {
+var import_obsidian5 = require("obsidian");
+class FolderSuggestModal extends import_obsidian5.FuzzySuggestModal {
   onChoose;
   constructor(app, onChoose) {
     super(app);
@@ -854,7 +1338,7 @@ class FolderSuggestModal extends import_obsidian4.FuzzySuggestModal {
   getItems() {
     const folders = [];
     for (const file of this.app.vault.getAllLoadedFiles()) {
-      if (file instanceof import_obsidian4.TFolder && !file.isRoot()) {
+      if (file instanceof import_obsidian5.TFolder && !file.isRoot()) {
         folders.push(file);
       }
     }
@@ -869,7 +1353,7 @@ class FolderSuggestModal extends import_obsidian4.FuzzySuggestModal {
   }
 }
 
-class IssuesSettingTab extends import_obsidian4.PluginSettingTab {
+class IssuesSettingTab extends import_obsidian5.PluginSettingTab {
   plugin;
   constructor(app, plugin) {
     super(app, plugin);
@@ -878,17 +1362,17 @@ class IssuesSettingTab extends import_obsidian4.PluginSettingTab {
   display() {
     const { containerEl } = this;
     containerEl.empty();
-    new import_obsidian4.Setting(containerEl).setName("Tracked folders").setDesc("Each folder has its own monotonic counter. Inside a folder use #123; from anywhere else use Prefix#123.").setHeading();
+    new import_obsidian5.Setting(containerEl).setName("Tracked folders").setDesc("Each folder has its own monotonic counter. Inside a folder use #123; from anywhere else use Prefix#123.").setHeading();
     const trackers = this.plugin.settings.trackers;
     if (trackers.length === 0) {
-      new import_obsidian4.Setting(containerEl).setName("No tracked folders yet").setDesc("Add a folder below to index existing #IDs and start minting new ones.");
+      new import_obsidian5.Setting(containerEl).setName("No tracked folders yet").setDesc("Add a folder below to index existing #IDs and start minting new ones.");
     }
     for (let i = 0;i < trackers.length; i++) {
       const tracker = trackers[i];
       const count = this.plugin.index.getCountForFolder(tracker.folder);
       const maxId = this.plugin.index.getMaxIdForFolder(tracker.folder);
       const summary = count > 0 ? `${count} issue${count === 1 ? "" : "s"} indexed (max #${maxId})` : "No issues indexed yet";
-      const row = new import_obsidian4.Setting(containerEl).setName(tracker.folder || "(Vault root)").setDesc(summary);
+      const row = new import_obsidian5.Setting(containerEl).setName(tracker.folder || "(Vault root)").setDesc(summary);
       row.addText((text) => {
         text.inputEl.classList.add("oi-tracker-input-folder");
         text.setPlaceholder("Folder path").setValue(tracker.folder).onChange((val) => {
@@ -926,7 +1410,7 @@ class IssuesSettingTab extends import_obsidian4.PluginSettingTab {
           tracker.nextId = scannedMax + 1;
           await this.plugin.saveSettings();
         }
-        new import_obsidian4.Notice(`Rescanned ${tracker.folder || "vault"}: ${this.plugin.index.getCountForFolder(tracker.folder)} issues (next #${tracker.nextId})`);
+        new import_obsidian5.Notice(`Rescanned ${tracker.folder || "vault"}: ${this.plugin.index.getCountForFolder(tracker.folder)} issues (next #${tracker.nextId})`);
         this.display();
       }));
       row.addButton((btn) => btn.setIcon("trash").setTooltip("Remove folder tracker").setWarning().onClick(async () => {
@@ -937,7 +1421,7 @@ class IssuesSettingTab extends import_obsidian4.PluginSettingTab {
       }));
     }
     let newFolderInput = "";
-    new import_obsidian4.Setting(containerEl).setName("Add tracked folder").setDesc("Pick a folder or enter a vault-relative path (e.g. Xurb).").addText((text) => text.setPlaceholder("Folder path").onChange((val) => {
+    new import_obsidian5.Setting(containerEl).setName("Add tracked folder").setDesc("Pick a folder or enter a vault-relative path (e.g. Xurb).").addText((text) => text.setPlaceholder("Folder path").onChange((val) => {
       newFolderInput = val;
     })).addButton((btn) => btn.setButtonText("Browse...").onClick(() => {
       new FolderSuggestModal(this.app, async (folderPath) => {
@@ -946,12 +1430,12 @@ class IssuesSettingTab extends import_obsidian4.PluginSettingTab {
     })).addButton((btn) => btn.setButtonText("Add").setCta().onClick(async () => {
       await this.addTracker(newFolderInput);
     }));
-    new import_obsidian4.Setting(containerEl).setName("Minting").setHeading();
-    new import_obsidian4.Setting(containerEl).setName("Default mint format").setDesc("Syntax inserted when running the 'Mint new issue ID' command.").addDropdown((dropdown) => dropdown.addOption("italic-paren", "*(#123)* — italic parentheses").addOption("paren", "(#123) — plain parentheses").addOption("bare", "#123 — bare ID").setValue(this.plugin.settings.mintFormat).onChange(async (val) => {
+    new import_obsidian5.Setting(containerEl).setName("Minting").setHeading();
+    new import_obsidian5.Setting(containerEl).setName("Default mint format").setDesc("Syntax inserted when running the 'Mint new issue ID' command.").addDropdown((dropdown) => dropdown.addOption("italic-paren", "*(#123)* — italic parentheses").addOption("paren", "(#123) — plain parentheses").addOption("bare", "#123 — bare ID").setValue(this.plugin.settings.mintFormat).onChange(async (val) => {
       this.plugin.settings.mintFormat = val;
       await this.plugin.saveSettings();
     }));
-    new import_obsidian4.Setting(containerEl).setName("Priority options").setDesc("Comma-separated priorities shown in 'Mint new issue ID with priority...'.").addText((text) => text.setPlaceholder("High, Med, Low").setValue(this.plugin.settings.priorities.join(", ")).onChange(async (val) => {
+    new import_obsidian5.Setting(containerEl).setName("Priority options").setDesc("Comma-separated priorities shown in 'Mint new issue ID with priority...'.").addText((text) => text.setPlaceholder("High, Med, Low").setValue(this.plugin.settings.priorities.join(", ")).onChange(async (val) => {
       this.plugin.settings.priorities = val.split(",").map((s) => s.trim()).filter(Boolean);
       await this.plugin.saveSettings();
     }));
@@ -960,7 +1444,7 @@ class IssuesSettingTab extends import_obsidian4.PluginSettingTab {
     const folder = normalizeFolderPath(rawFolder);
     const exists = this.plugin.settings.trackers.some((t) => normalizeFolderPath(t.folder).toLowerCase() === folder.toLowerCase());
     if (exists) {
-      new import_obsidian4.Notice(`Folder "${folder || "(Vault root)"}" is already tracked.`);
+      new import_obsidian5.Notice(`Folder "${folder || "(Vault root)"}" is already tracked.`);
       return;
     }
     const prefix = defaultPrefixForFolder(folder);
@@ -970,7 +1454,7 @@ class IssuesSettingTab extends import_obsidian4.PluginSettingTab {
     const maxExisting = this.plugin.index.getMaxIdForFolder(folder);
     tracker.nextId = Math.max(1, maxExisting + 1);
     await this.plugin.saveSettings();
-    new import_obsidian4.Notice(`Added tracker "${prefix}" for ${folder || "(Vault root)"} (next #${tracker.nextId})`);
+    new import_obsidian5.Notice(`Added tracker "${prefix}" for ${folder || "(Vault root)"} (next #${tracker.nextId})`);
     this.display();
   }
 }
@@ -983,7 +1467,7 @@ var DEFAULT_SETTINGS = {
 };
 
 // src/main.ts
-class ObsidianIssuesPlugin extends import_obsidian5.Plugin {
+class ObsidianIssuesPlugin extends import_obsidian6.Plugin {
   settings = { ...DEFAULT_SETTINGS };
   index;
   popover;
@@ -996,6 +1480,17 @@ class ObsidianIssuesPlugin extends import_obsidian5.Plugin {
     };
     this.registerEditorExtension(createLivePreviewExtension(this.index, () => this.settings.trackers, onNavigate, this.popover));
     this.registerMarkdownPostProcessor(createReadingViewPostProcessor(this.index, () => this.settings.trackers, onNavigate, this.popover));
+    this.registerView(ISSUES_VIEW_TYPE, (leaf) => new IssuesView(leaf, this));
+    this.addRibbonIcon("list-todo", "Open Issues view", () => {
+      this.activateIssuesView();
+    });
+    this.addCommand({
+      id: "open-issues-view",
+      name: "Open Issues view",
+      callback: () => {
+        this.activateIssuesView();
+      }
+    });
     this.addCommand({
       id: "mint-issue-id",
       name: "Mint new issue ID",
@@ -1017,27 +1512,27 @@ class ObsidianIssuesPlugin extends import_obsidian5.Plugin {
       name: "Rescan issue folders",
       callback: async () => {
         await this.rescanAll();
-        new import_obsidian5.Notice("Obsidian Issues: rescan complete.");
+        new import_obsidian6.Notice("Obsidian Issues: rescan complete.");
       }
     });
     this.addSettingTab(new IssuesSettingTab(this.app, this));
     this.registerEvent(this.app.vault.on("create", (file) => {
-      if (file instanceof import_obsidian5.TFile && file.extension === "md") {
+      if (file instanceof import_obsidian6.TFile && file.extension === "md") {
         this.index.updateFile(file);
       }
     }));
     this.registerEvent(this.app.vault.on("modify", (file) => {
-      if (file instanceof import_obsidian5.TFile && file.extension === "md") {
+      if (file instanceof import_obsidian6.TFile && file.extension === "md") {
         this.index.updateFile(file);
       }
     }));
     this.registerEvent(this.app.vault.on("delete", (file) => {
-      if (file instanceof import_obsidian5.TFile && file.extension === "md") {
+      if (file instanceof import_obsidian6.TFile && file.extension === "md") {
         this.index.removeFile(file.path);
       }
     }));
     this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
-      if (file instanceof import_obsidian5.TFile && file.extension === "md") {
+      if (file instanceof import_obsidian6.TFile && file.extension === "md") {
         this.index.renameFile(file, oldPath);
       } else {
         this.index.removeFile(oldPath);
@@ -1056,6 +1551,18 @@ class ObsidianIssuesPlugin extends import_obsidian5.Plugin {
       index: this.index,
       saveSettings: () => this.saveSettings()
     };
+  }
+  async activateIssuesView() {
+    const { workspace } = this.app;
+    let leaf = workspace.getLeavesOfType(ISSUES_VIEW_TYPE)[0];
+    if (!leaf) {
+      const rightLeaf = workspace.getRightLeaf(false);
+      if (!rightLeaf)
+        return;
+      leaf = rightLeaf;
+      await leaf.setViewState({ type: ISSUES_VIEW_TYPE, active: true });
+    }
+    workspace.revealLeaf(leaf);
   }
   async rescanAll() {
     await this.index.rebuildAll();

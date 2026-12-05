@@ -204,6 +204,25 @@ export class IssueIndex {
   }
 
   /**
+   * Returns all indexed issues for a specific tracker folder, or across all folders when omitted.
+   */
+  getIssuesForFolder(folder?: string): IssueDefinition[] {
+    if (folder !== undefined) {
+      const key = normalizeFolderPath(folder).toLowerCase();
+      const map = this.byTracker.get(key);
+      return map ? Array.from(map.values(), (e) => e.def) : [];
+    }
+
+    const all: IssueDefinition[] = [];
+    for (const map of this.byTracker.values()) {
+      for (const entry of map.values()) {
+        all.push(entry.def);
+      }
+    }
+    return all;
+  }
+
+  /**
    * Returns the definition on a specific file + line, if any.
    */
   getDefinitionAtLine(filePath: string, line: number): IssueDefinition | null {

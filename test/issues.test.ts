@@ -1,4 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import {
+  filterAndSortIssues,
+  getCheckboxCharIndex,
+  setCheckboxOnLine,
+  toggleCheckboxOnLine,
+} from "../src/filter";
 import { IssueIndex } from "../src/index";
 import {
   computeMintInsertion,
@@ -191,5 +197,114 @@ describe("IssueIndex & monotonic allocation", () => {
     expect(index.allocateNextId(trackers[0])).toBe(1575);
     expect(index.allocateNextId(trackers[0])).toBe(1576);
     expect(trackers[0].nextId).toBe(1577);
+
+    // getIssuesForFolder returns folder-scoped or all issues
+    expect(index.getIssuesForFolder("Xurb").map((i) => i.id).sort((a, b) => a - b)).toEqual([
+      1316, 1574,
+    ]);
+    expect(index.getIssuesForFolder().length).toBe(3);
+  });
+});
+
+describe("filterAndSortIssues & toggleCheckboxOnLine", () => {
+  const sample = [
+    {
+      trackerFolder: "Xurb",
+      prefix: "Xurb",
+      id: 1104,
+      priority: "Med",
+      filePath: "Xurb/B.md",
+      line: 5,
+      title: "Remove attachments",
+      checked: false,
+      rawLine: "- [ ] Remove attachments *(Med, #1104)*",
+      tagStart: 25,
+      tagEnd: 39,
+    },
+    {
+      trackerFolder: "Xurb",
+      prefix: "Xurb",
+      id: 1316,
+      priority: "Low",
+      filePath: "Xurb/A.md",
+      line: 2,
+      title: "Emotes",
+      checked: true,
+      rawLine: "- [x] Emotes *(Low, #1316)*",
+      tagStart: 13,
+      tagEnd: 27,
+    },
+    {
+      trackerFolder: "Xurb",
+      prefix: "Xurb",
+      id: 1500,
+      priority: "High",
+      filePath: "Xurb/A.md",
+      line: 10,
+      title: "Crash on car exit",
+      checked: false,
+      rawLine: "- [ ] Crash on car exit *(High, #1500)*",
+      tagStart: 24,
+      tagEnd: 39,
+    },
+  ];
+
+  test("filters by status, priority, and search query", () => {
+    const open = filterAndSortIssues(sample, {
+      status: "open",
+      priority: "",
+      search: "",
+      sort: "id-desc",
+      priorityOrder: ["High", "Med", "Low"],
+    });
+    expect(open.map((i) => i.id)).toEqual([1500, 1104]);
+
+    const done = filterAndSortIssues(sample, {
+      status: "done",
+      priority: "",
+      search: "",
+      sort: "id-desc",
+      priorityOrder: ["High", "Med", "Low"],
+    });
+    expect(done.map((i) => i.id)).toEqual([1316]);
+
+    const bySearch = filterAndSortIssues(sample, {
+      status: "all",
+      priority: "",
+      search: "#1104",
+      sort: "id-desc",
+      priorityOrder: ["High", "Med", "Low"],
+    });
+    expect(bySearch.map((i) => i.id)).toEqual([1104]);
+  });
+
+  test("sorts by priority and by file", () => {
+    const byPrio = filterAndSortIssues(sample, {
+      status: "all",
+      priority: "",
+      search: "",
+      sort: "priority",
+      priorityOrder: ["High", "Med", "Low"],
+    });
+    expect(byPrio.map((i) => i.id)).toEqual([1500, 1104, 1316]);
+
+    const byFile = filterAndSortIssues(sample, {
+      status: "all",
+      priority: "",
+      search: "",
+      sort: "file",
+      priorityOrder: ["High", "Med", "Low"],
+    });
+    expect(byFile.map((i) => i.id)).toEqual([1316, 1500, 1104]);
+  });
+
+  test("toggles checkboxes cleanly and ignores plain bullets", () => {
+    expect(toggleCheckboxOnLine("- [ ] Pets *(Low, #1574)*")).toBe("- [x] Pets *(Low, #1574)*");
+    expect(toggleCheckboxOnLine("  - [X] Done *(#1)*")).toBe("  - [ ] Done *(#1)*");
+    expect(toggleCheckboxOnLine("- Plain bullet *(Low, #1102)*")).toBeNull();
+    expect(setCheckboxOnLine("- [ ] Pets *(#1)*", true)).toBe("- [x] Pets *(#1)*");
+    expect(setCheckboxOnLine("- [x] Pets *(#1)*", false)).toBe("- [ ] Pets *(#1)*");
+    expect(getCheckboxCharIndex("  - [ ] Pets")).toBe(5);
+    expect(getCheckboxCharIndex("- Plain bullet")).toBe(-1);
   });
 });

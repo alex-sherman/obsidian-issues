@@ -1,5 +1,6 @@
 import { Notice, Plugin, TFile, type Editor, type MarkdownView } from "obsidian";
 import { IssueIndex } from "./index";
+import { ISSUES_VIEW_TYPE, IssuesView } from "./issuesView";
 import { createLivePreviewExtension } from "./livePreview";
 import { mintIssueAtCursor, PriorityPickerModal } from "./mint";
 import { navigateToIssue } from "./navigation";
@@ -44,7 +45,22 @@ export default class ObsidianIssuesPlugin extends Plugin {
       )
     );
 
+    // Issues Sidebar / Tab View
+    this.registerView(ISSUES_VIEW_TYPE, (leaf) => new IssuesView(leaf, this));
+
+    this.addRibbonIcon("list-todo", "Open Issues view", () => {
+      void this.activateIssuesView();
+    });
+
     // Commands
+    this.addCommand({
+      id: "open-issues-view",
+      name: "Open Issues view",
+      callback: () => {
+        void this.activateIssuesView();
+      },
+    });
+
     this.addCommand({
       id: "mint-issue-id",
       name: "Mint new issue ID",
@@ -124,6 +140,20 @@ export default class ObsidianIssuesPlugin extends Plugin {
       index: this.index,
       saveSettings: () => this.saveSettings(),
     };
+  }
+
+  async activateIssuesView(): Promise<void> {
+    const { workspace } = this.app;
+    let leaf = workspace.getLeavesOfType(ISSUES_VIEW_TYPE)[0];
+
+    if (!leaf) {
+      const rightLeaf = workspace.getRightLeaf(false);
+      if (!rightLeaf) return;
+      leaf = rightLeaf;
+      await leaf.setViewState({ type: ISSUES_VIEW_TYPE, active: true });
+    }
+
+    workspace.revealLeaf(leaf);
   }
 
   async rescanAll(): Promise<void> {

@@ -81,6 +81,7 @@ declare module "obsidian" {
     getAbstractFileByPath(path: string): TAbstractFile | null;
     cachedRead(file: TFile): Promise<string>;
     read(file: TFile): Promise<string>;
+    process(file: TFile, fn: (data: string) => string): Promise<string>;
     on(name: "create" | "modify" | "delete", callback: (file: TAbstractFile) => unknown): EventRef;
     on(name: "rename", callback: (file: TAbstractFile, oldPath: string) => unknown): EventRef;
   }
@@ -88,10 +89,23 @@ declare module "obsidian" {
   export class WorkspaceLeaf {
     view: View;
     openFile(file: TFile, openState?: Record<string, unknown>): Promise<void>;
+    setViewState(viewState: { type: string; active?: boolean; state?: unknown }): Promise<void>;
   }
 
-  export class View {
+  export class View extends Component {
+    app: App;
+    leaf: WorkspaceLeaf;
+    containerEl: HTMLElement;
     getViewType(): string;
+    getDisplayText(): string;
+    getIcon(): string;
+  }
+
+  export class ItemView extends View {
+    contentEl: HTMLElement;
+    constructor(leaf: WorkspaceLeaf);
+    onOpen(): Promise<void>;
+    onClose(): Promise<void>;
   }
 
   export class MarkdownView extends View {
@@ -105,6 +119,9 @@ declare module "obsidian" {
     getActiveFile(): TFile | null;
     getActiveViewOfType<T extends View>(type: new (...args: unknown[]) => T): T | null;
     getLeaf(newLeaf?: boolean | "tab" | "split" | "window"): WorkspaceLeaf;
+    getLeavesOfType(viewType: string): WorkspaceLeaf[];
+    getRightLeaf(split: boolean): WorkspaceLeaf | null;
+    revealLeaf(leaf: WorkspaceLeaf): void;
     setActiveLeaf(leaf: WorkspaceLeaf, params?: { focus?: boolean }): void;
     onLayoutReady(callback: () => unknown): void;
     iterateAllLeaves(callback: (leaf: WorkspaceLeaf) => unknown): void;
@@ -132,6 +149,8 @@ declare module "obsidian" {
     loadData(): Promise<unknown>;
     saveData(data: unknown): Promise<void>;
     addCommand(command: Command): Command;
+    addRibbonIcon(icon: string, title: string, callback: (evt: MouseEvent) => unknown): HTMLElement;
+    registerView(type: string, viewCreator: (leaf: WorkspaceLeaf) => View): void;
     addSettingTab(settingTab: PluginSettingTab): void;
     registerMarkdownPostProcessor(
       postProcessor: MarkdownPostProcessor,

@@ -14,7 +14,7 @@ Per-folder issue IDs with monotonic minting, cross-folder linking, and hover pre
   - **Mint new issue ID** — increments the active folder's counter and inserts the new ID (smartly placed before ` — ` or at the end of a task line, or at the cursor).
   - **Mint new issue ID with priority...** — opens a quick priority picker before inserting.
 
-## Build & Test (Bun, zero `node_modules`)
+## Build & Test
 
 ```bash
 bun test
