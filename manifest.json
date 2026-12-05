@@ -1,0 +1,10 @@
+{
+  "id": "obsidian-issues",
+  "name": "Obsidian Issues",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "description": "Per-folder issue IDs with monotonic minting, cross-folder linking, and hover previews.",
+  "author": "Alex Sherman",
+  "authorUrl": "https://asherman.io",
+  "isDesktopOnly": false
+}

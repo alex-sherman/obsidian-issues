@@ -1,0 +1,1090 @@
+var __defProp = Object.defineProperty;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+function __accessProp(key) {
+  return this[key];
+}
+var __toCommonJS = (from) => {
+  var entry = (__moduleCache ??= new WeakMap).get(from), desc;
+  if (entry)
+    return entry;
+  entry = __defProp({}, "__esModule", { value: true });
+  if (from && typeof from === "object" || typeof from === "function") {
+    for (var key of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(entry, key))
+        __defProp(entry, key, {
+          get: __accessProp.bind(from, key),
+          enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable
+        });
+  }
+  __moduleCache.set(from, entry);
+  return entry;
+};
+var __moduleCache;
+var __returnValue = (v) => v;
+function __exportSetter(name, newValue) {
+  this[name] = __returnValue.bind(null, newValue);
+}
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, {
+      get: all[name],
+      enumerable: true,
+      configurable: true,
+      set: __exportSetter.bind(all, name)
+    });
+};
+
+// src/main.ts
+var exports_main = {};
+__export(exports_main, {
+  default: () => ObsidianIssuesPlugin
+});
+module.exports = __toCommonJS(exports_main);
+var import_obsidian5 = require("obsidian");
+
+// src/parser.ts
+var TASK_LINE_RE = /^(\s*(?:[-*+]|\d+\.)\s+\[([ xX])\]\s+)(.*)$/;
+var BULLET_LINE_RE = /^(\s*(?:[-*+]|\d+\.)\s+)(.*)$/;
+var HEADING_LINE_RE = /^(\s*#{1,6}\s+)(.*)$/;
+var EXPLICIT_TAG_RE = /(\*|_)?\((?:([^()#\n]+?)\s*,\s*)?#(\d+)\)\1/g;
+var ISSUE_REF_RE = /(?:^|[^\w/#&])(?:([A-Za-z][A-Za-z0-9_-]*)#(\d+)|#(\d+))(?![\w#])/g;
+function normalizeFolderPath(folder) {
+  return folder.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+}
+function defaultPrefixForFolder(folder) {
+  const normalized = normalizeFolderPath(folder);
+  if (!normalized)
+    return "VAULT";
+  const last = normalized.split("/").pop() || normalized;
+  const cleaned = last.replace(/[^A-Za-z0-9_-]/g, "");
+  return cleaned || "ISSUE";
+}
+function findTrackerForFile(filePath, trackers) {
+  const normFile = normalizeFolderPath(filePath).toLowerCase();
+  let best = null;
+  let bestLen = -1;
+  for (const tracker of trackers) {
+    const normFolder = normalizeFolderPath(tracker.folder).toLowerCase();
+    const matches = normFolder === "" || normFile === normFolder || normFile.startsWith(normFolder + "/");
+    if (matches && normFolder.length > bestLen) {
+      best = tracker;
+      bestLen = normFolder.length;
+    }
+  }
+  return best;
+}
+function findTrackerByPrefix(prefix, trackers) {
+  const target = prefix.trim().toLowerCase();
+  if (!target)
+    return null;
+  return trackers.find((t) => t.prefix.trim().toLowerCase() === target) ?? null;
+}
+function getIgnoredSpans(line) {
+  const spans = [];
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] === "`") {
+      let ticks = 0;
+      while (i + ticks < line.length && line[i + ticks] === "`")
+        ticks++;
+      const closeIdx = line.indexOf("`".repeat(ticks), i + ticks);
+      if (closeIdx !== -1) {
+        spans.push({ start: i, end: closeIdx + ticks });
+        i = closeIdx + ticks;
+        continue;
+      }
+      i += ticks;
+    } else {
+      i++;
+    }
+  }
+  const urlRe = /\]\([^)\s]+\)|https?:\/\/\S+/g;
+  let m;
+  while ((m = urlRe.exec(line)) !== null) {
+    spans.push({ start: m.index, end: m.index + m[0].length });
+  }
+  return spans;
+}
+function overlapsAny(start, end, spans) {
+  for (const span of spans) {
+    if (start < span.end && end > span.start)
+      return true;
+  }
+  return false;
+}
+function cleanTaskTitle(line, prefixLen, tagStart, tagEnd) {
+  const before = line.slice(prefixLen, tagStart);
+  const after = line.slice(tagEnd);
+  return (before + " " + after).replace(/\s+/g, " ").replace(/\s+([—–,.;:])/g, " $1").replace(/\*\*(.*?)\*\*/g, "$1").replace(/__(.*?)__/g, "$1").trim();
+}
+function parseTaskDefinition(line) {
+  const taskMatch = TASK_LINE_RE.exec(line);
+  const bulletMatch = taskMatch ? null : BULLET_LINE_RE.exec(line);
+  const headingMatch = taskMatch || bulletMatch ? null : HEADING_LINE_RE.exec(line);
+  const match = taskMatch || bulletMatch || headingMatch;
+  if (!match)
+    return null;
+  const prefixLen = match[1].length;
+  const checked = taskMatch ? taskMatch[2].toLowerCase() === "x" : false;
+  const ignored = getIgnoredSpans(line);
+  EXPLICIT_TAG_RE.lastIndex = prefixLen;
+  let m;
+  while ((m = EXPLICIT_TAG_RE.exec(line)) !== null) {
+    const start = m.index;
+    const end = start + m[0].length;
+    if (overlapsAny(start, end, ignored))
+      continue;
+    const priority = m[2]?.trim() || undefined;
+    const id = Number.parseInt(m[3], 10);
+    if (!Number.isFinite(id))
+      continue;
+    return {
+      id,
+      priority,
+      checked,
+      title: cleanTaskTitle(line, prefixLen, start, end),
+      tagStart: start,
+      tagEnd: end,
+      isExplicitTag: true
+    };
+  }
+  if (taskMatch) {
+    const refs = findIssueReferences(line);
+    const bareRef = refs.find((r) => !r.prefix && r.start >= prefixLen);
+    if (bareRef) {
+      return {
+        id: bareRef.id,
+        checked,
+        title: cleanTaskTitle(line, prefixLen, bareRef.start, bareRef.end),
+        tagStart: bareRef.start,
+        tagEnd: bareRef.end,
+        isExplicitTag: false
+      };
+    }
+  }
+  return null;
+}
+function findIssueReferences(line, excludeRange) {
+  const ignored = getIgnoredSpans(line);
+  const results = [];
+  ISSUE_REF_RE.lastIndex = 0;
+  let m;
+  while ((m = ISSUE_REF_RE.exec(line)) !== null) {
+    const fullMatch = m[0];
+    const prefix = m[1] || undefined;
+    const idStr = m[2] || m[3];
+    const token = prefix ? `${prefix}#${idStr}` : `#${idStr}`;
+    const start = m.index + (fullMatch.length - token.length);
+    const end = start + token.length;
+    if (overlapsAny(start, end, ignored))
+      continue;
+    if (excludeRange && start < excludeRange.end && end > excludeRange.start)
+      continue;
+    const id = Number.parseInt(idStr, 10);
+    if (!Number.isFinite(id))
+      continue;
+    results.push({ raw: token, prefix, id, start, end });
+  }
+  return results;
+}
+function formatMintedTag(id, format, priority) {
+  const inner = priority ? `${priority}, #${id}` : `#${id}`;
+  if (format === "italic-paren")
+    return `*(${inner})*`;
+  if (format === "paren")
+    return `(${inner})`;
+  return priority ? `*(${inner})*` : `#${id}`;
+}
+function computeMintInsertion(line, cursorCh, tag) {
+  const listMatch = TASK_LINE_RE.exec(line) || BULLET_LINE_RE.exec(line);
+  if (listMatch && !parseTaskDefinition(line)) {
+    const prefixLen = listMatch[1].length;
+    const emDashIdx = line.indexOf(" — ", prefixLen);
+    if (emDashIdx !== -1) {
+      return { ch: emDashIdx, text: ` ${tag}` };
+    }
+    const trimmedLen = line.trimEnd().length;
+    const needsSpace = trimmedLen > prefixLen && !/\s$/.test(line.slice(0, trimmedLen));
+    return { ch: trimmedLen, text: needsSpace ? ` ${tag}` : tag };
+  }
+  const before = line.slice(0, cursorCh);
+  const after = line.slice(cursorCh);
+  const padLeft = before.length > 0 && !/[\s(\[]$/.test(before) ? " " : "";
+  const padRight = after.length > 0 && !/^[\s).,;:!?\]—–]/.test(after) ? " " : "";
+  return { ch: cursorCh, text: `${padLeft}${tag}${padRight}` };
+}
+
+// src/index.ts
+class IssueIndex {
+  vault;
+  getTrackers;
+  byFile = new Map;
+  byTracker = new Map;
+  listeners = new Set;
+  constructor(vault, getTrackers) {
+    this.vault = vault;
+    this.getTrackers = getTrackers;
+  }
+  onChange(listener) {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+  emitChange() {
+    for (const listener of this.listeners) {
+      try {
+        listener();
+      } catch {}
+    }
+  }
+  async rebuildAll() {
+    this.byFile.clear();
+    this.byTracker.clear();
+    const trackers = this.getTrackers();
+    if (trackers.length === 0) {
+      this.emitChange();
+      return;
+    }
+    const files = this.vault.getMarkdownFiles();
+    await Promise.all(files.map(async (file) => {
+      const tracker = findTrackerForFile(file.path, trackers);
+      if (!tracker)
+        return;
+      const content = await this.vault.cachedRead(file);
+      this.indexContent(file.path, content, tracker);
+    }));
+    this.rebuildTrackerLookup();
+    this.emitChange();
+  }
+  async updateFile(file) {
+    const tracker = findTrackerForFile(file.path, this.getTrackers());
+    if (!tracker) {
+      if (this.byFile.delete(file.path)) {
+        this.rebuildTrackerLookup();
+        this.emitChange();
+      }
+      return;
+    }
+    const content = await this.vault.cachedRead(file);
+    this.indexContent(file.path, content, tracker);
+    this.rebuildTrackerLookup();
+    this.emitChange();
+  }
+  removeFile(filePath) {
+    if (this.byFile.delete(filePath)) {
+      this.rebuildTrackerLookup();
+      this.emitChange();
+    }
+  }
+  async renameFile(file, oldPath) {
+    this.byFile.delete(oldPath);
+    await this.updateFile(file);
+  }
+  indexContent(filePath, content, tracker) {
+    const lines = content.split(/\r?\n/);
+    const entries = [];
+    let inFence = false;
+    let fenceChar = "";
+    for (let i = 0;i < lines.length; i++) {
+      const line = lines[i];
+      const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line);
+      if (fenceMatch) {
+        if (!inFence) {
+          inFence = true;
+          fenceChar = fenceMatch[1][0];
+        } else if (fenceMatch[1][0] === fenceChar) {
+          inFence = false;
+          fenceChar = "";
+        }
+        continue;
+      }
+      if (inFence)
+        continue;
+      const parsed = parseTaskDefinition(line);
+      if (!parsed)
+        continue;
+      entries.push({
+        isExplicitTag: parsed.isExplicitTag,
+        def: {
+          trackerFolder: normalizeFolderPath(tracker.folder),
+          prefix: tracker.prefix,
+          id: parsed.id,
+          priority: parsed.priority,
+          filePath,
+          line: i,
+          title: parsed.title,
+          checked: parsed.checked,
+          rawLine: line,
+          tagStart: parsed.tagStart,
+          tagEnd: parsed.tagEnd
+        }
+      });
+    }
+    if (entries.length > 0) {
+      this.byFile.set(filePath, entries);
+    } else {
+      this.byFile.delete(filePath);
+    }
+  }
+  rebuildTrackerLookup() {
+    this.byTracker.clear();
+    for (const entries of this.byFile.values()) {
+      for (const entry of entries) {
+        const key = entry.def.trackerFolder.toLowerCase();
+        let map = this.byTracker.get(key);
+        if (!map) {
+          map = new Map;
+          this.byTracker.set(key, map);
+        }
+        const existing = map.get(entry.def.id);
+        if (!existing || !existing.isExplicitTag && entry.isExplicitTag) {
+          map.set(entry.def.id, entry);
+        }
+      }
+    }
+  }
+  resolve(id, sourceFilePath, prefix) {
+    const trackers = this.getTrackers();
+    const tracker = prefix ? findTrackerByPrefix(prefix, trackers) : findTrackerForFile(sourceFilePath, trackers);
+    if (!tracker)
+      return null;
+    const key = normalizeFolderPath(tracker.folder).toLowerCase();
+    return this.byTracker.get(key)?.get(id)?.def ?? null;
+  }
+  getMaxIdForFolder(folder) {
+    const key = normalizeFolderPath(folder).toLowerCase();
+    const map = this.byTracker.get(key);
+    if (!map)
+      return 0;
+    let max = 0;
+    for (const id of map.keys()) {
+      if (id > max)
+        max = id;
+    }
+    return max;
+  }
+  getCountForFolder(folder) {
+    const key = normalizeFolderPath(folder).toLowerCase();
+    return this.byTracker.get(key)?.size ?? 0;
+  }
+  getDefinitionAtLine(filePath, line) {
+    const entries = this.byFile.get(filePath);
+    if (!entries)
+      return null;
+    return entries.find((e) => e.def.line === line)?.def ?? null;
+  }
+  allocateNextId(tracker) {
+    const maxExisting = this.getMaxIdForFolder(tracker.folder);
+    const next = Math.max(tracker.nextId, maxExisting + 1, 1);
+    tracker.nextId = next + 1;
+    return next;
+  }
+}
+
+// src/livePreview.ts
+var import_state = require("@codemirror/state");
+var import_view = require("@codemirror/view");
+var import_obsidian = require("obsidian");
+
+// src/popover.ts
+function priorityClassName(priority) {
+  const firstToken = priority.split(",")[0] ?? priority;
+  const slug = firstToken.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "");
+  return `oi-priority-${slug}`;
+}
+function createDefinitionBadgeEl(id, priority) {
+  const badge = document.createElement("span");
+  badge.className = "oi-issue-def";
+  if (priority) {
+    const prioEl = document.createElement("span");
+    prioEl.className = `oi-issue-priority ${priorityClassName(priority)}`;
+    prioEl.textContent = priority;
+    badge.appendChild(prioEl);
+  }
+  const idEl = document.createElement("span");
+  idEl.className = "oi-issue-def-id";
+  idEl.textContent = `#${id}`;
+  badge.appendChild(idEl);
+  return badge;
+}
+function createReferenceLinkEl(label, def, onNavigate, popover) {
+  const link = document.createElement("a");
+  link.className = "oi-issue-link";
+  link.textContent = label;
+  if (!def) {
+    link.classList.add("is-unresolved");
+    link.setAttribute("aria-label", `Unresolved issue ${label}`);
+    return link;
+  }
+  if (def.checked) {
+    link.classList.add("is-checked");
+  }
+  link.addEventListener("mouseenter", () => popover.show(link, def));
+  link.addEventListener("mouseleave", () => popover.hide());
+  link.addEventListener("mousedown", (e) => {
+    if (e.button === 1) {
+      e.preventDefault();
+      e.stopPropagation();
+      popover.hide();
+      onNavigate(def, true);
+    }
+  });
+  link.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    popover.hide();
+    onNavigate(def, e.ctrlKey || e.metaKey);
+  });
+  return link;
+}
+
+class IssuePopoverManager {
+  el = null;
+  show(anchor, def) {
+    this.hide();
+    const pop = document.createElement("div");
+    pop.className = "oi-popover";
+    const header = document.createElement("div");
+    header.className = "oi-popover-header";
+    const idSpan = document.createElement("span");
+    idSpan.className = "oi-popover-id";
+    idSpan.textContent = `${def.prefix}#${def.id}`;
+    header.appendChild(idSpan);
+    if (def.priority) {
+      const prioSpan = document.createElement("span");
+      prioSpan.className = `oi-issue-priority ${priorityClassName(def.priority)}`;
+      prioSpan.textContent = def.priority;
+      header.appendChild(prioSpan);
+    }
+    const statusSpan = document.createElement("span");
+    statusSpan.className = `oi-popover-status${def.checked ? " is-checked" : ""}`;
+    statusSpan.textContent = def.checked ? "Done" : "Open";
+    header.appendChild(statusSpan);
+    pop.appendChild(header);
+    const title = document.createElement("div");
+    title.className = "oi-popover-title";
+    title.textContent = def.title || "(untitled issue)";
+    pop.appendChild(title);
+    const meta = document.createElement("div");
+    meta.className = "oi-popover-meta";
+    meta.textContent = `${def.filePath}:${def.line + 1}`;
+    pop.appendChild(meta);
+    document.body.appendChild(pop);
+    this.el = pop;
+    this.position(anchor, pop);
+  }
+  position(anchor, pop) {
+    const rect = anchor.getBoundingClientRect();
+    const popRect = pop.getBoundingClientRect();
+    const margin = 8;
+    let left = rect.left;
+    if (left + popRect.width > window.innerWidth - margin) {
+      left = Math.max(margin, window.innerWidth - popRect.width - margin);
+    }
+    let top = rect.bottom + 6;
+    if (top + popRect.height > window.innerHeight - margin) {
+      top = Math.max(margin, rect.top - popRect.height - 6);
+    }
+    pop.style.left = `${left}px`;
+    pop.style.top = `${top}px`;
+  }
+  hide() {
+    if (this.el) {
+      this.el.remove();
+      this.el = null;
+    }
+  }
+  destroy() {
+    this.hide();
+  }
+}
+
+// src/livePreview.ts
+class IssueDefWidget extends import_view.WidgetType {
+  id;
+  priority;
+  constructor(id, priority) {
+    super();
+    this.id = id;
+    this.priority = priority;
+  }
+  eq(other) {
+    return other instanceof IssueDefWidget && other.id === this.id && other.priority === this.priority;
+  }
+  toDOM() {
+    return createDefinitionBadgeEl(this.id, this.priority);
+  }
+  ignoreEvent() {
+    return false;
+  }
+}
+
+class IssueLinkWidget extends import_view.WidgetType {
+  label;
+  def;
+  onNavigate;
+  popover;
+  constructor(label, def, onNavigate, popover) {
+    super();
+    this.label = label;
+    this.def = def;
+    this.onNavigate = onNavigate;
+    this.popover = popover;
+  }
+  eq(other) {
+    if (!(other instanceof IssueLinkWidget))
+      return false;
+    return other.label === this.label && other.def?.filePath === this.def?.filePath && other.def?.line === this.def?.line && other.def?.checked === this.def?.checked && other.def?.title === this.def?.title && other.def?.priority === this.def?.priority;
+  }
+  toDOM() {
+    return createReferenceLinkEl(this.label, this.def, this.onNavigate, this.popover);
+  }
+  ignoreEvent() {
+    return true;
+  }
+}
+function selectionOverlaps(state, from, to) {
+  for (const range of state.selection.ranges) {
+    if (range.from <= to && range.to >= from) {
+      return true;
+    }
+  }
+  return false;
+}
+function getSourceFilePath(state) {
+  try {
+    const info = state.field(import_obsidian.editorInfoField, false);
+    return info?.file?.path ?? "";
+  } catch {
+    return "";
+  }
+}
+function isLivePreview(state) {
+  try {
+    return Boolean(state.field(import_obsidian.editorLivePreviewField, false));
+  } catch {
+    return false;
+  }
+}
+function createLivePreviewExtension(index, getTrackers, onNavigate, popover) {
+  return import_view.ViewPlugin.fromClass(class {
+    decorations;
+    constructor(view) {
+      this.decorations = this.buildDecorations(view);
+    }
+    update(update) {
+      if (update.docChanged || update.viewportChanged || update.selectionSet) {
+        this.decorations = this.buildDecorations(update.view);
+      }
+    }
+    destroy() {
+      popover.hide();
+    }
+    buildDecorations(view) {
+      const state = view.state;
+      if (!isLivePreview(state)) {
+        return import_view.Decoration.none;
+      }
+      const trackers = getTrackers();
+      if (trackers.length === 0) {
+        return import_view.Decoration.none;
+      }
+      const sourcePath = getSourceFilePath(state);
+      const fileTracker = sourcePath ? findTrackerForFile(sourcePath, trackers) : null;
+      const builder = new import_state.RangeSetBuilder;
+      const processedLines = new Set;
+      const maxVisiblePos = view.visibleRanges.reduce((m, r) => Math.max(m, r.to), 0);
+      const maxLineNum = state.doc.lineAt(maxVisiblePos).number;
+      const fencedLines = new Set;
+      let inFence = false;
+      let fenceChar = "";
+      for (let ln = 1;ln <= maxLineNum; ln++) {
+        const text = state.doc.line(ln).text;
+        const fm = /^\s*(`{3,}|~{3,})/.exec(text);
+        if (fm) {
+          fencedLines.add(ln);
+          if (!inFence) {
+            inFence = true;
+            fenceChar = fm[1][0];
+          } else if (fm[1][0] === fenceChar) {
+            inFence = false;
+            fenceChar = "";
+          }
+        } else if (inFence) {
+          fencedLines.add(ln);
+        }
+      }
+      const pending = [];
+      for (const { from, to } of view.visibleRanges) {
+        let lineNum = state.doc.lineAt(from).number;
+        const endLineNum = state.doc.lineAt(to).number;
+        for (;lineNum <= endLineNum; lineNum++) {
+          if (processedLines.has(lineNum) || fencedLines.has(lineNum))
+            continue;
+          processedLines.add(lineNum);
+          const line = state.doc.line(lineNum);
+          const text = line.text;
+          let excludeRange;
+          if (fileTracker) {
+            const def = parseTaskDefinition(text);
+            if (def) {
+              excludeRange = { start: def.tagStart, end: def.tagEnd };
+              const absFrom = line.from + def.tagStart;
+              const absTo = line.from + def.tagEnd;
+              if (!selectionOverlaps(state, absFrom, absTo)) {
+                pending.push({
+                  from: absFrom,
+                  to: absTo,
+                  deco: import_view.Decoration.replace({
+                    widget: new IssueDefWidget(def.id, def.priority)
+                  })
+                });
+              }
+            }
+          }
+          const refs = findIssueReferences(text, excludeRange);
+          for (const ref of refs) {
+            if (ref.prefix) {
+              if (!findTrackerByPrefix(ref.prefix, trackers))
+                continue;
+            } else if (!fileTracker) {
+              continue;
+            }
+            const absFrom = line.from + ref.start;
+            const absTo = line.from + ref.end;
+            if (selectionOverlaps(state, absFrom, absTo))
+              continue;
+            const target = index.resolve(ref.id, sourcePath, ref.prefix);
+            pending.push({
+              from: absFrom,
+              to: absTo,
+              deco: import_view.Decoration.replace({
+                widget: new IssueLinkWidget(ref.raw, target, onNavigate, popover)
+              })
+            });
+          }
+        }
+      }
+      pending.sort((a, b) => a.from - b.from || a.to - b.to);
+      for (const item of pending) {
+        builder.add(item.from, item.to, item.deco);
+      }
+      return builder.finish();
+    }
+  }, {
+    decorations: (v) => v.decorations
+  });
+}
+
+// src/mint.ts
+var import_obsidian2 = require("obsidian");
+async function mintIssueAtCursor(editor, view, ctx, priority) {
+  const file = view.file;
+  if (!file) {
+    new import_obsidian2.Notice("No active file.");
+    return null;
+  }
+  const tracker = findTrackerForFile(file.path, ctx.settings.trackers);
+  if (!tracker) {
+    new import_obsidian2.Notice(`No issue tracker configured for "${file.path}". Add its folder in Obsidian Issues settings.`);
+    return null;
+  }
+  const mintedId = ctx.index.allocateNextId(tracker);
+  await ctx.saveSettings();
+  const tag = formatMintedTag(mintedId, ctx.settings.mintFormat, priority);
+  const cursor = editor.getCursor();
+  const lineText = editor.getLine(cursor.line);
+  const { ch, text } = computeMintInsertion(lineText, cursor.ch, tag);
+  editor.replaceRange(text, { line: cursor.line, ch });
+  editor.setCursor({ line: cursor.line, ch: ch + text.length });
+  return mintedId;
+}
+
+class PriorityPickerModal extends import_obsidian2.FuzzySuggestModal {
+  priorities;
+  onSelect;
+  constructor(app, priorities, onSelect) {
+    super(app);
+    this.priorities = priorities;
+    this.onSelect = onSelect;
+    this.setPlaceholder("Select priority for new issue ID...");
+  }
+  getItems() {
+    return [...this.priorities, "None"];
+  }
+  getItemText(item) {
+    return item;
+  }
+  onChooseItem(item) {
+    this.onSelect(item === "None" ? undefined : item);
+  }
+}
+
+// src/navigation.ts
+var import_obsidian3 = require("obsidian");
+async function navigateToIssue(app, def, openInNewLeaf = false) {
+  const abstractFile = app.vault.getAbstractFileByPath(def.filePath);
+  if (!(abstractFile instanceof import_obsidian3.TFile)) {
+    new import_obsidian3.Notice(`Issue #${def.id} file not found: ${def.filePath}`);
+    return;
+  }
+  const leaf = app.workspace.getLeaf(openInNewLeaf ? "tab" : false);
+  await leaf.openFile(abstractFile, {
+    active: true,
+    eState: { line: def.line }
+  });
+  if (leaf.view instanceof import_obsidian3.MarkdownView && leaf.view.getMode() === "source") {
+    const pos = { line: def.line, ch: 0 };
+    leaf.view.editor.setCursor(pos);
+    leaf.view.editor.scrollIntoView({ from: pos, to: pos }, true);
+  }
+}
+
+// src/readingView.ts
+var SKIP_TAGS = new Set(["CODE", "PRE", "A", "SCRIPT", "STYLE"]);
+var DEF_EM_RE = /^\((?:([^()#\n]+?)\s*,\s*)?#(\d+)\)$/;
+var DEF_TEXT_RE = /\((?:([^()#\n]+?)\s*,\s*)?#(\d+)\)/;
+function shouldSkipElement(el) {
+  let cur = el;
+  while (cur) {
+    if (SKIP_TAGS.has(cur.tagName))
+      return true;
+    if (cur.classList.contains("oi-issue-def") || cur.classList.contains("oi-issue-link")) {
+      return true;
+    }
+    cur = cur.parentElement;
+  }
+  return false;
+}
+function decorateTaskDefinitions(el) {
+  const containers = el.querySelectorAll("li, li > p, h1, h2, h3, h4, h5, h6");
+  for (const container of Array.from(containers)) {
+    let found = false;
+    for (const child of Array.from(container.children)) {
+      if (child.tagName === "EM" || child.tagName === "I") {
+        const text = (child.textContent || "").trim();
+        const m = DEF_EM_RE.exec(text);
+        if (m) {
+          const priority = m[1]?.trim() || undefined;
+          const id = Number.parseInt(m[2], 10);
+          child.replaceWith(createDefinitionBadgeEl(id, priority));
+          found = true;
+          break;
+        }
+      }
+    }
+    if (found)
+      continue;
+    for (const node of Array.from(container.childNodes)) {
+      if (node.nodeType !== Node.TEXT_NODE)
+        continue;
+      const text = node.nodeValue || "";
+      const m = DEF_TEXT_RE.exec(text);
+      if (!m)
+        continue;
+      const priority = m[1]?.trim() || undefined;
+      const id = Number.parseInt(m[2], 10);
+      const frag = document.createDocumentFragment();
+      if (m.index > 0) {
+        frag.appendChild(document.createTextNode(text.slice(0, m.index)));
+      }
+      frag.appendChild(createDefinitionBadgeEl(id, priority));
+      const after = text.slice(m.index + m[0].length);
+      if (after) {
+        frag.appendChild(document.createTextNode(after));
+      }
+      node.parentNode?.replaceChild(frag, node);
+      break;
+    }
+  }
+}
+function createReadingViewPostProcessor(index, getTrackers, onNavigate, popover) {
+  return (el, ctx) => {
+    const trackers = getTrackers();
+    if (trackers.length === 0)
+      return;
+    const fileTracker = ctx.sourcePath ? findTrackerForFile(ctx.sourcePath, trackers) : null;
+    if (fileTracker) {
+      decorateTaskDefinitions(el);
+    }
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const textNodes = [];
+    let current = walker.nextNode();
+    while (current) {
+      if (current.nodeType === Node.TEXT_NODE && current.nodeValue?.includes("#")) {
+        if (!shouldSkipElement(current.parentElement)) {
+          textNodes.push(current);
+        }
+      }
+      current = walker.nextNode();
+    }
+    for (const textNode of textNodes) {
+      const text = textNode.nodeValue || "";
+      const refs = findIssueReferences(text).filter((ref) => ref.prefix ? Boolean(findTrackerByPrefix(ref.prefix, trackers)) : Boolean(fileTracker));
+      if (refs.length === 0)
+        continue;
+      const frag = document.createDocumentFragment();
+      let cursor = 0;
+      for (const ref of refs) {
+        if (ref.start > cursor) {
+          frag.appendChild(document.createTextNode(text.slice(cursor, ref.start)));
+        }
+        const target = index.resolve(ref.id, ctx.sourcePath, ref.prefix);
+        frag.appendChild(createReferenceLinkEl(ref.raw, target, onNavigate, popover));
+        cursor = ref.end;
+      }
+      if (cursor < text.length) {
+        frag.appendChild(document.createTextNode(text.slice(cursor)));
+      }
+      textNode.parentNode?.replaceChild(frag, textNode);
+    }
+  };
+}
+
+// src/settings.ts
+var import_obsidian4 = require("obsidian");
+class FolderSuggestModal extends import_obsidian4.FuzzySuggestModal {
+  onChoose;
+  constructor(app, onChoose) {
+    super(app);
+    this.onChoose = onChoose;
+    this.setPlaceholder("Choose a folder to track issues in...");
+  }
+  getItems() {
+    const folders = [];
+    for (const file of this.app.vault.getAllLoadedFiles()) {
+      if (file instanceof import_obsidian4.TFolder && !file.isRoot()) {
+        folders.push(file);
+      }
+    }
+    folders.sort((a, b) => a.path.localeCompare(b.path));
+    return folders;
+  }
+  getItemText(folder) {
+    return folder.path;
+  }
+  onChooseItem(folder) {
+    this.onChoose(folder.path);
+  }
+}
+
+class IssuesSettingTab extends import_obsidian4.PluginSettingTab {
+  plugin;
+  constructor(app, plugin) {
+    super(app, plugin);
+    this.plugin = plugin;
+  }
+  display() {
+    const { containerEl } = this;
+    containerEl.empty();
+    new import_obsidian4.Setting(containerEl).setName("Tracked folders").setDesc("Each folder has its own monotonic counter. Inside a folder use #123; from anywhere else use Prefix#123.").setHeading();
+    const trackers = this.plugin.settings.trackers;
+    if (trackers.length === 0) {
+      new import_obsidian4.Setting(containerEl).setName("No tracked folders yet").setDesc("Add a folder below to index existing #IDs and start minting new ones.");
+    }
+    for (let i = 0;i < trackers.length; i++) {
+      const tracker = trackers[i];
+      const count = this.plugin.index.getCountForFolder(tracker.folder);
+      const maxId = this.plugin.index.getMaxIdForFolder(tracker.folder);
+      const summary = count > 0 ? `${count} issue${count === 1 ? "" : "s"} indexed (max #${maxId})` : "No issues indexed yet";
+      const row = new import_obsidian4.Setting(containerEl).setName(tracker.folder || "(Vault root)").setDesc(summary);
+      row.addText((text) => {
+        text.inputEl.classList.add("oi-tracker-input-folder");
+        text.setPlaceholder("Folder path").setValue(tracker.folder).onChange((val) => {
+          tracker.folder = normalizeFolderPath(val);
+        });
+        text.inputEl.addEventListener("blur", async () => {
+          await this.plugin.saveSettings();
+          await this.plugin.rescanAll();
+          this.display();
+        });
+      });
+      row.addText((text) => {
+        text.inputEl.classList.add("oi-tracker-input-prefix");
+        text.setPlaceholder("Prefix").setValue(tracker.prefix).onChange(async (val) => {
+          tracker.prefix = val.trim();
+          await this.plugin.saveSettings();
+        });
+      });
+      row.addText((text) => {
+        text.inputEl.classList.add("oi-tracker-input-next");
+        text.inputEl.type = "number";
+        text.inputEl.min = "1";
+        text.setPlaceholder("Next #").setValue(String(tracker.nextId)).onChange(async (val) => {
+          const parsed = Number.parseInt(val, 10);
+          if (Number.isFinite(parsed) && parsed >= 1) {
+            tracker.nextId = parsed;
+            await this.plugin.saveSettings();
+          }
+        });
+      });
+      row.addButton((btn) => btn.setIcon("refresh-cw").setTooltip("Rescan folder and sync Next ID with highest existing #ID").onClick(async () => {
+        await this.plugin.rescanAll();
+        const scannedMax = this.plugin.index.getMaxIdForFolder(tracker.folder);
+        if (scannedMax >= tracker.nextId) {
+          tracker.nextId = scannedMax + 1;
+          await this.plugin.saveSettings();
+        }
+        new import_obsidian4.Notice(`Rescanned ${tracker.folder || "vault"}: ${this.plugin.index.getCountForFolder(tracker.folder)} issues (next #${tracker.nextId})`);
+        this.display();
+      }));
+      row.addButton((btn) => btn.setIcon("trash").setTooltip("Remove folder tracker").setWarning().onClick(async () => {
+        trackers.splice(i, 1);
+        await this.plugin.saveSettings();
+        await this.plugin.rescanAll();
+        this.display();
+      }));
+    }
+    let newFolderInput = "";
+    new import_obsidian4.Setting(containerEl).setName("Add tracked folder").setDesc("Pick a folder or enter a vault-relative path (e.g. Xurb).").addText((text) => text.setPlaceholder("Folder path").onChange((val) => {
+      newFolderInput = val;
+    })).addButton((btn) => btn.setButtonText("Browse...").onClick(() => {
+      new FolderSuggestModal(this.app, async (folderPath) => {
+        await this.addTracker(folderPath);
+      }).open();
+    })).addButton((btn) => btn.setButtonText("Add").setCta().onClick(async () => {
+      await this.addTracker(newFolderInput);
+    }));
+    new import_obsidian4.Setting(containerEl).setName("Minting").setHeading();
+    new import_obsidian4.Setting(containerEl).setName("Default mint format").setDesc("Syntax inserted when running the 'Mint new issue ID' command.").addDropdown((dropdown) => dropdown.addOption("italic-paren", "*(#123)* — italic parentheses").addOption("paren", "(#123) — plain parentheses").addOption("bare", "#123 — bare ID").setValue(this.plugin.settings.mintFormat).onChange(async (val) => {
+      this.plugin.settings.mintFormat = val;
+      await this.plugin.saveSettings();
+    }));
+    new import_obsidian4.Setting(containerEl).setName("Priority options").setDesc("Comma-separated priorities shown in 'Mint new issue ID with priority...'.").addText((text) => text.setPlaceholder("High, Med, Low").setValue(this.plugin.settings.priorities.join(", ")).onChange(async (val) => {
+      this.plugin.settings.priorities = val.split(",").map((s) => s.trim()).filter(Boolean);
+      await this.plugin.saveSettings();
+    }));
+  }
+  async addTracker(rawFolder) {
+    const folder = normalizeFolderPath(rawFolder);
+    const exists = this.plugin.settings.trackers.some((t) => normalizeFolderPath(t.folder).toLowerCase() === folder.toLowerCase());
+    if (exists) {
+      new import_obsidian4.Notice(`Folder "${folder || "(Vault root)"}" is already tracked.`);
+      return;
+    }
+    const prefix = defaultPrefixForFolder(folder);
+    const tracker = { folder, prefix, nextId: 1 };
+    this.plugin.settings.trackers.push(tracker);
+    await this.plugin.rescanAll();
+    const maxExisting = this.plugin.index.getMaxIdForFolder(folder);
+    tracker.nextId = Math.max(1, maxExisting + 1);
+    await this.plugin.saveSettings();
+    new import_obsidian4.Notice(`Added tracker "${prefix}" for ${folder || "(Vault root)"} (next #${tracker.nextId})`);
+    this.display();
+  }
+}
+
+// src/types.ts
+var DEFAULT_SETTINGS = {
+  trackers: [],
+  mintFormat: "italic-paren",
+  priorities: ["High", "Med", "Low"]
+};
+
+// src/main.ts
+class ObsidianIssuesPlugin extends import_obsidian5.Plugin {
+  settings = { ...DEFAULT_SETTINGS };
+  index;
+  popover;
+  async onload() {
+    await this.loadSettings();
+    this.popover = new IssuePopoverManager;
+    this.index = new IssueIndex(this.app.vault, () => this.settings.trackers);
+    const onNavigate = (def, newLeaf) => {
+      navigateToIssue(this.app, def, newLeaf);
+    };
+    this.registerEditorExtension(createLivePreviewExtension(this.index, () => this.settings.trackers, onNavigate, this.popover));
+    this.registerMarkdownPostProcessor(createReadingViewPostProcessor(this.index, () => this.settings.trackers, onNavigate, this.popover));
+    this.addCommand({
+      id: "mint-issue-id",
+      name: "Mint new issue ID",
+      editorCallback: (editor, view) => {
+        mintIssueAtCursor(editor, view, this.getMintContext());
+      }
+    });
+    this.addCommand({
+      id: "mint-issue-id-with-priority",
+      name: "Mint new issue ID with priority...",
+      editorCallback: (editor, view) => {
+        new PriorityPickerModal(this.app, this.settings.priorities, (priority) => {
+          mintIssueAtCursor(editor, view, this.getMintContext(), priority);
+        }).open();
+      }
+    });
+    this.addCommand({
+      id: "rescan-issues",
+      name: "Rescan issue folders",
+      callback: async () => {
+        await this.rescanAll();
+        new import_obsidian5.Notice("Obsidian Issues: rescan complete.");
+      }
+    });
+    this.addSettingTab(new IssuesSettingTab(this.app, this));
+    this.registerEvent(this.app.vault.on("create", (file) => {
+      if (file instanceof import_obsidian5.TFile && file.extension === "md") {
+        this.index.updateFile(file);
+      }
+    }));
+    this.registerEvent(this.app.vault.on("modify", (file) => {
+      if (file instanceof import_obsidian5.TFile && file.extension === "md") {
+        this.index.updateFile(file);
+      }
+    }));
+    this.registerEvent(this.app.vault.on("delete", (file) => {
+      if (file instanceof import_obsidian5.TFile && file.extension === "md") {
+        this.index.removeFile(file.path);
+      }
+    }));
+    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
+      if (file instanceof import_obsidian5.TFile && file.extension === "md") {
+        this.index.renameFile(file, oldPath);
+      } else {
+        this.index.removeFile(oldPath);
+      }
+    }));
+    this.app.workspace.onLayoutReady(async () => {
+      await this.rescanAll();
+    });
+  }
+  onunload() {
+    this.popover?.destroy();
+  }
+  getMintContext() {
+    return {
+      settings: this.settings,
+      index: this.index,
+      saveSettings: () => this.saveSettings()
+    };
+  }
+  async rescanAll() {
+    await this.index.rebuildAll();
+    let changed = false;
+    for (const tracker of this.settings.trackers) {
+      const maxExisting = this.index.getMaxIdForFolder(tracker.folder);
+      if (maxExisting >= tracker.nextId) {
+        tracker.nextId = maxExisting + 1;
+        changed = true;
+      }
+    }
+    if (changed) {
+      await this.saveSettings();
+    }
+  }
+  async loadSettings() {
+    const saved = await this.loadData();
+    this.settings = {
+      ...DEFAULT_SETTINGS,
+      ...saved ?? {},
+      trackers: (saved?.trackers ?? []).map((t) => ({
+        folder: normalizeFolderPath(t.folder ?? ""),
+        prefix: (t.prefix ?? "").trim(),
+        nextId: Math.max(1, Number(t.nextId) || 1)
+      })),
+      priorities: Array.isArray(saved?.priorities) && saved.priorities.length > 0 ? saved.priorities : [...DEFAULT_SETTINGS.priorities]
+    };
+  }
+  async saveSettings() {
+    await this.saveData(this.settings);
+  }
+}

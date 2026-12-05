@@ -1,0 +1,19 @@
+{
+  "name": "obsidian-issues",
+  "version": "0.1.0",
+  "description": "Per-folder issue IDs with monotonic minting, cross-folder linking, and hover previews for Obsidian.",
+  "main": "main.js",
+  "scripts": {
+    "dev": "bun build src/main.ts --outfile main.js --format cjs --target browser --external obsidian --external electron --external @codemirror/view --external @codemirror/state --watch",
+    "build": "bun build src/main.ts --outfile main.js --format cjs --target browser --external obsidian --external electron --external @codemirror/view --external @codemirror/state",
+    "test": "bun test"
+  },
+  "keywords": [
+    "obsidian",
+    "issues",
+    "todo",
+    "tasks"
+  ],
+  "author": "Alex Sherman",
+  "license": "MIT"
+}
