@@ -1,6 +1,11 @@
 import type { MarkdownPostProcessor } from "obsidian";
 import type { IssueIndex } from "./index";
-import { findIssueReferences, findTrackerByPrefix, findTrackerForFile } from "./parser";
+import {
+  expandPriorityCode,
+  findIssueReferences,
+  findTrackerByPrefix,
+  findTrackerForFile,
+} from "./parser";
 import {
   createDefinitionBadgeEl,
   createReferenceLinkEl,
@@ -9,8 +14,7 @@ import {
 import type { IssueDefinition, TrackerConfig } from "./types";
 
 const SKIP_TAGS = new Set(["CODE", "PRE", "A", "SCRIPT", "STYLE"]);
-const DEF_EM_RE = /^\((?:([^()#\n]+?)\s*,\s*)?#(\d+)\)$/;
-const DEF_TEXT_RE = /\((?:([^()#\n]+?)\s*,\s*)?#(\d+)\)/;
+const DEF_BRACKET_RE = /\[#(\d+)([A-Za-z])?\]/;
 
 function shouldSkipElement(el: HTMLElement | null): boolean {
   let cur = el;
@@ -25,38 +29,20 @@ function shouldSkipElement(el: HTMLElement | null): boolean {
 }
 
 /**
- * In Reading View, replaces an issue definition tag on a task list item
- * (`<em>(Med, #1104)</em>` or plain `(Med, #1104)`) with a styled badge.
+ * In Reading View, replaces `[#1234]` / `[#1234m]` tags on list items and headings
+ * with a styled issue badge.
  */
-function decorateTaskDefinitions(el: HTMLElement): void {
+function decorateTaskDefinitions(el: HTMLElement, priorities: readonly string[]): void {
   const containers = el.querySelectorAll<HTMLElement>("li, li > p, h1, h2, h3, h4, h5, h6");
   for (const container of Array.from(containers)) {
-    // 1. Check direct child <em> elements matching `(Med, #1104)`, `(2024, #1106)`, or `(#1104)`
-    let found = false;
-    for (const child of Array.from(container.children)) {
-      if (child.tagName === "EM" || child.tagName === "I") {
-        const text = (child.textContent || "").trim();
-        const m = DEF_EM_RE.exec(text);
-        if (m) {
-          const priority = m[1]?.trim() || undefined;
-          const id = Number.parseInt(m[2], 10);
-          child.replaceWith(createDefinitionBadgeEl(id, priority));
-          found = true;
-          break;
-        }
-      }
-    }
-    if (found) continue;
-
-    // 2. Check direct text nodes of the container for `(Med, #1104)` or `(#1104)`
     for (const node of Array.from(container.childNodes)) {
       if (node.nodeType !== Node.TEXT_NODE) continue;
       const text = node.nodeValue || "";
-      const m = DEF_TEXT_RE.exec(text);
+      const m = DEF_BRACKET_RE.exec(text);
       if (!m) continue;
 
-      const priority = m[1]?.trim() || undefined;
-      const id = Number.parseInt(m[2], 10);
+      const id = Number.parseInt(m[1], 10);
+      const priority = expandPriorityCode(m[2], priorities);
       const frag = document.createDocumentFragment();
       if (m.index > 0) {
         frag.appendChild(document.createTextNode(text.slice(0, m.index)));
@@ -75,6 +61,7 @@ function decorateTaskDefinitions(el: HTMLElement): void {
 export function createReadingViewPostProcessor(
   index: IssueIndex,
   getTrackers: () => TrackerConfig[],
+  getPriorities: () => string[],
   onNavigate: (def: IssueDefinition, newLeaf: boolean) => void,
   popover: IssuePopoverManager
 ): MarkdownPostProcessor {
@@ -85,7 +72,7 @@ export function createReadingViewPostProcessor(
     const fileTracker = ctx.sourcePath ? findTrackerForFile(ctx.sourcePath, trackers) : null;
 
     if (fileTracker) {
-      decorateTaskDefinitions(el);
+      decorateTaskDefinitions(el, getPriorities());
     }
 
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);

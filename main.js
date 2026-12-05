@@ -48,8 +48,23 @@ var import_obsidian6 = require("obsidian");
 var TASK_LINE_RE = /^(\s*(?:[-*+]|\d+\.)\s+\[([ xX])\]\s+)(.*)$/;
 var BULLET_LINE_RE = /^(\s*(?:[-*+]|\d+\.)\s+)(.*)$/;
 var HEADING_LINE_RE = /^(\s*#{1,6}\s+)(.*)$/;
-var EXPLICIT_TAG_RE = /(\*|_)?\((?:([^()#\n]+?)\s*,\s*)?#(\d+)\)\1/g;
+var BRACKET_TAG_RE = /\[#(\d+)([A-Za-z])?\](?!\()/g;
 var ISSUE_REF_RE = /(?:^|[^\w/#&])(?:([A-Za-z][A-Za-z0-9_-]*)#(\d+)|#(\d+))(?![\w#])/g;
+var DEFAULT_PRIORITIES = ["High", "Med", "Low"];
+function expandPriorityCode(code, priorities = DEFAULT_PRIORITIES) {
+  if (!code)
+    return;
+  const letter = code.trim().toLowerCase();
+  if (!letter)
+    return;
+  return priorities.find((p) => shortenPriorityCode(p) === letter) ?? code.trim().toUpperCase();
+}
+function shortenPriorityCode(priority) {
+  if (!priority)
+    return "";
+  const trimmed = priority.trim();
+  return trimmed ? trimmed[0].toLowerCase() : "";
+}
 function normalizeFolderPath(folder) {
   return folder.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
 }
@@ -100,7 +115,7 @@ function getIgnoredSpans(line) {
       i++;
     }
   }
-  const urlRe = /\]\([^)\s]+\)|https?:\/\/\S+/g;
+  const urlRe = /\[[^\]]*\]\([^)\s]+\)|https?:\/\/\S+/g;
   let m;
   while ((m = urlRe.exec(line)) !== null) {
     spans.push({ start: m.index, end: m.index + m[0].length });
@@ -119,50 +134,32 @@ function cleanTaskTitle(line, prefixLen, tagStart, tagEnd) {
   const after = line.slice(tagEnd);
   return (before + " " + after).replace(/\s+/g, " ").replace(/\s+([—–,.;:])/g, " $1").replace(/\*\*(.*?)\*\*/g, "$1").replace(/__(.*?)__/g, "$1").trim();
 }
-function parseTaskDefinition(line) {
+function parseTaskDefinition(line, priorities = DEFAULT_PRIORITIES) {
   const taskMatch = TASK_LINE_RE.exec(line);
-  const bulletMatch = taskMatch ? null : BULLET_LINE_RE.exec(line);
-  const headingMatch = taskMatch || bulletMatch ? null : HEADING_LINE_RE.exec(line);
-  const match = taskMatch || bulletMatch || headingMatch;
+  const match = taskMatch || BULLET_LINE_RE.exec(line) || HEADING_LINE_RE.exec(line);
   if (!match)
     return null;
   const prefixLen = match[1].length;
   const checked = taskMatch ? taskMatch[2].toLowerCase() === "x" : false;
   const ignored = getIgnoredSpans(line);
-  EXPLICIT_TAG_RE.lastIndex = prefixLen;
+  BRACKET_TAG_RE.lastIndex = prefixLen;
   let m;
-  while ((m = EXPLICIT_TAG_RE.exec(line)) !== null) {
+  while ((m = BRACKET_TAG_RE.exec(line)) !== null) {
     const start = m.index;
     const end = start + m[0].length;
     if (overlapsAny(start, end, ignored))
       continue;
-    const priority = m[2]?.trim() || undefined;
-    const id = Number.parseInt(m[3], 10);
+    const id = Number.parseInt(m[1], 10);
     if (!Number.isFinite(id))
       continue;
     return {
       id,
-      priority,
+      priority: expandPriorityCode(m[2], priorities),
       checked,
       title: cleanTaskTitle(line, prefixLen, start, end),
       tagStart: start,
-      tagEnd: end,
-      isExplicitTag: true
+      tagEnd: end
     };
-  }
-  if (taskMatch) {
-    const refs = findIssueReferences(line);
-    const bareRef = refs.find((r) => !r.prefix && r.start >= prefixLen);
-    if (bareRef) {
-      return {
-        id: bareRef.id,
-        checked,
-        title: cleanTaskTitle(line, prefixLen, bareRef.start, bareRef.end),
-        tagStart: bareRef.start,
-        tagEnd: bareRef.end,
-        isExplicitTag: false
-      };
-    }
   }
   return null;
 }
@@ -189,13 +186,8 @@ function findIssueReferences(line, excludeRange) {
   }
   return results;
 }
-function formatMintedTag(id, format, priority) {
-  const inner = priority ? `${priority}, #${id}` : `#${id}`;
-  if (format === "italic-paren")
-    return `*(${inner})*`;
-  if (format === "paren")
-    return `(${inner})`;
-  return priority ? `*(${inner})*` : `#${id}`;
+function formatMintedTag(id, priority) {
+  return `[#${id}${shortenPriorityCode(priority)}]`;
 }
 function isTaskLine(line) {
   return TASK_LINE_RE.test(line);
@@ -204,10 +196,6 @@ function computeMintInsertion(line, cursorCh, tag) {
   const listMatch = TASK_LINE_RE.exec(line) || BULLET_LINE_RE.exec(line);
   if (listMatch && !parseTaskDefinition(line)) {
     const prefixLen = listMatch[1].length;
-    const emDashIdx = line.indexOf(" — ", prefixLen);
-    if (emDashIdx !== -1) {
-      return { ch: emDashIdx, text: ` ${tag}` };
-    }
     const trimmedLen = line.trimEnd().length;
     const needsSpace = trimmedLen > prefixLen && !/\s$/.test(line.slice(0, trimmedLen));
     return { ch: trimmedLen, text: needsSpace ? ` ${tag}` : tag };
@@ -218,17 +206,41 @@ function computeMintInsertion(line, cursorCh, tag) {
   const padRight = after.length > 0 && !/^[\s).,;:!?\]—–]/.test(after) ? " " : "";
   return { ch: cursorCh, text: `${padLeft}${tag}${padRight}` };
 }
+function matchAutoMintTrigger(line, cursorCh, priorities) {
+  const before = line.slice(0, cursorCh);
+  const ignored = getIgnoredSpans(line);
+  if (before.endsWith("[#]")) {
+    const start2 = cursorCh - 3;
+    if (overlapsAny(start2, cursorCh, ignored))
+      return null;
+    return { start: start2, end: cursorCh, priorityCode: "" };
+  }
+  const m = /\[#([A-Za-z])$/.exec(before);
+  if (!m)
+    return null;
+  const letter = m[1].toLowerCase();
+  const validCodes = new Set(priorities.map((p) => shortenPriorityCode(p)).filter(Boolean));
+  if (!validCodes.has(letter))
+    return null;
+  const start = cursorCh - 3;
+  const end = line[cursorCh] === "]" ? cursorCh + 1 : cursorCh;
+  if (overlapsAny(start, end, ignored))
+    return null;
+  return { start, end, priorityCode: letter };
+}
 
 // src/index.ts
 class IssueIndex {
   vault;
   getTrackers;
+  getPriorities;
   byFile = new Map;
   byTracker = new Map;
   listeners = new Set;
-  constructor(vault, getTrackers) {
+  constructor(vault, getTrackers, getPriorities = () => ["High", "Med", "Low"]) {
     this.vault = vault;
     this.getTrackers = getTrackers;
+    this.getPriorities = getPriorities;
   }
   onChange(listener) {
     this.listeners.add(listener);
@@ -304,24 +316,21 @@ class IssueIndex {
       }
       if (inFence)
         continue;
-      const parsed = parseTaskDefinition(line);
+      const parsed = parseTaskDefinition(line, this.getPriorities());
       if (!parsed)
         continue;
       entries.push({
-        isExplicitTag: parsed.isExplicitTag,
-        def: {
-          trackerFolder: normalizeFolderPath(tracker.folder),
-          prefix: tracker.prefix,
-          id: parsed.id,
-          priority: parsed.priority,
-          filePath,
-          line: i,
-          title: parsed.title,
-          checked: parsed.checked,
-          rawLine: line,
-          tagStart: parsed.tagStart,
-          tagEnd: parsed.tagEnd
-        }
+        trackerFolder: normalizeFolderPath(tracker.folder),
+        prefix: tracker.prefix,
+        id: parsed.id,
+        priority: parsed.priority,
+        filePath,
+        line: i,
+        title: parsed.title,
+        checked: parsed.checked,
+        rawLine: line,
+        tagStart: parsed.tagStart,
+        tagEnd: parsed.tagEnd
       });
     }
     if (entries.length > 0) {
@@ -333,16 +342,15 @@ class IssueIndex {
   rebuildTrackerLookup() {
     this.byTracker.clear();
     for (const entries of this.byFile.values()) {
-      for (const entry of entries) {
-        const key = entry.def.trackerFolder.toLowerCase();
+      for (const def of entries) {
+        const key = def.trackerFolder.toLowerCase();
         let map = this.byTracker.get(key);
         if (!map) {
           map = new Map;
           this.byTracker.set(key, map);
         }
-        const existing = map.get(entry.def.id);
-        if (!existing || !existing.isExplicitTag && entry.isExplicitTag) {
-          map.set(entry.def.id, entry);
+        if (!map.has(def.id)) {
+          map.set(def.id, def);
         }
       }
     }
@@ -353,7 +361,7 @@ class IssueIndex {
     if (!tracker)
       return null;
     const key = normalizeFolderPath(tracker.folder).toLowerCase();
-    return this.byTracker.get(key)?.get(id)?.def ?? null;
+    return this.byTracker.get(key)?.get(id) ?? null;
   }
   getMaxIdForFolder(folder) {
     const key = normalizeFolderPath(folder).toLowerCase();
@@ -375,12 +383,12 @@ class IssueIndex {
     if (folder !== undefined) {
       const key = normalizeFolderPath(folder).toLowerCase();
       const map = this.byTracker.get(key);
-      return map ? Array.from(map.values(), (e) => e.def) : [];
+      return map ? Array.from(map.values()) : [];
     }
     const all = [];
     for (const map of this.byTracker.values()) {
-      for (const entry of map.values()) {
-        all.push(entry.def);
+      for (const def of map.values()) {
+        all.push(def);
       }
     }
     return all;
@@ -389,7 +397,7 @@ class IssueIndex {
     const entries = this.byFile.get(filePath);
     if (!entries)
       return null;
-    return entries.find((e) => e.def.line === line)?.def ?? null;
+    return entries.find((d) => d.line === line) ?? null;
   }
   allocateNextId(tracker) {
     const maxExisting = this.getMaxIdForFolder(tracker.folder);
@@ -1071,19 +1079,73 @@ function isLivePreview(state) {
     return false;
   }
 }
-function createLivePreviewExtension(index, getTrackers, onNavigate, popover) {
+function isLineInsideFence(state, targetLineNum) {
+  let inFence = false;
+  let fenceChar = "";
+  for (let ln = 1;ln <= targetLineNum; ln++) {
+    const fm = /^\s*(`{3,}|~{3,})/.exec(state.doc.line(ln).text);
+    if (fm) {
+      if (!inFence) {
+        inFence = true;
+        fenceChar = fm[1][0];
+      } else if (fm[1][0] === fenceChar) {
+        inFence = false;
+        fenceChar = "";
+      }
+    }
+  }
+  return inFence;
+}
+function createLivePreviewExtension(index, getTrackers, callbacks, popover) {
   return import_view.ViewPlugin.fromClass(class {
     decorations;
     constructor(view) {
       this.decorations = this.buildDecorations(view);
     }
     update(update) {
+      if (update.docChanged) {
+        this.maybeAutoMint(update);
+      }
       if (update.docChanged || update.viewportChanged || update.selectionSet) {
         this.decorations = this.buildDecorations(update.view);
       }
     }
     destroy() {
       popover.hide();
+    }
+    maybeAutoMint(update) {
+      if (!update.transactions.some((tr) => tr.isUserEvent("input.type")))
+        return;
+      const state = update.state;
+      const ranges = state.selection.ranges;
+      if (ranges.length !== 1 || ranges[0].from !== ranges[0].to)
+        return;
+      const sourcePath = getSourceFilePath(state);
+      if (!sourcePath)
+        return;
+      const tracker = findTrackerForFile(sourcePath, getTrackers());
+      if (!tracker)
+        return;
+      const cursorPos = ranges[0].from;
+      const line = state.doc.lineAt(cursorPos);
+      const cursorCh = cursorPos - line.from;
+      const trigger = matchAutoMintTrigger(line.text, cursorCh, callbacks.getPriorities());
+      if (!trigger)
+        return;
+      if (isLineInsideFence(state, line.number))
+        return;
+      const mintedId = index.allocateNextId(tracker);
+      callbacks.saveSettings();
+      const insert = `[#${mintedId}${trigger.priorityCode}]`;
+      const from = line.from + trigger.start;
+      const to = line.from + trigger.end;
+      const view = update.view;
+      queueMicrotask(() => {
+        view.dispatch({
+          changes: { from, to, insert },
+          selection: { anchor: from + insert.length }
+        });
+      });
     }
     buildDecorations(view) {
       const state = view.state;
@@ -1131,7 +1193,7 @@ function createLivePreviewExtension(index, getTrackers, onNavigate, popover) {
           const text = line.text;
           let excludeRange;
           if (fileTracker) {
-            const def = parseTaskDefinition(text);
+            const def = parseTaskDefinition(text, callbacks.getPriorities());
             if (def) {
               excludeRange = { start: def.tagStart, end: def.tagEnd };
               const absFrom = line.from + def.tagStart;
@@ -1164,7 +1226,7 @@ function createLivePreviewExtension(index, getTrackers, onNavigate, popover) {
               from: absFrom,
               to: absTo,
               deco: import_view.Decoration.replace({
-                widget: new IssueLinkWidget(ref.raw, target, onNavigate, popover)
+                widget: new IssueLinkWidget(ref.raw, target, callbacks.onNavigate, popover)
               })
             });
           }
@@ -1196,7 +1258,7 @@ async function mintIssueAtCursor(editor, view, ctx, priority) {
   }
   const mintedId = ctx.index.allocateNextId(tracker);
   await ctx.saveSettings();
-  const tag = formatMintedTag(mintedId, ctx.settings.mintFormat, priority);
+  const tag = formatMintedTag(mintedId, priority);
   const cursor = editor.getCursor();
   const lineText = editor.getLine(cursor.line);
   const { ch, text } = computeMintInsertion(lineText, cursor.ch, tag);
@@ -1227,8 +1289,7 @@ class PriorityPickerModal extends import_obsidian4.FuzzySuggestModal {
 
 // src/readingView.ts
 var SKIP_TAGS = new Set(["CODE", "PRE", "A", "SCRIPT", "STYLE"]);
-var DEF_EM_RE = /^\((?:([^()#\n]+?)\s*,\s*)?#(\d+)\)$/;
-var DEF_TEXT_RE = /\((?:([^()#\n]+?)\s*,\s*)?#(\d+)\)/;
+var DEF_BRACKET_RE = /\[#(\d+)([A-Za-z])?\]/;
 function shouldSkipElement(el) {
   let cur = el;
   while (cur) {
@@ -1241,34 +1302,18 @@ function shouldSkipElement(el) {
   }
   return false;
 }
-function decorateTaskDefinitions(el) {
+function decorateTaskDefinitions(el, priorities) {
   const containers = el.querySelectorAll("li, li > p, h1, h2, h3, h4, h5, h6");
   for (const container of Array.from(containers)) {
-    let found = false;
-    for (const child of Array.from(container.children)) {
-      if (child.tagName === "EM" || child.tagName === "I") {
-        const text = (child.textContent || "").trim();
-        const m = DEF_EM_RE.exec(text);
-        if (m) {
-          const priority = m[1]?.trim() || undefined;
-          const id = Number.parseInt(m[2], 10);
-          child.replaceWith(createDefinitionBadgeEl(id, priority));
-          found = true;
-          break;
-        }
-      }
-    }
-    if (found)
-      continue;
     for (const node of Array.from(container.childNodes)) {
       if (node.nodeType !== Node.TEXT_NODE)
         continue;
       const text = node.nodeValue || "";
-      const m = DEF_TEXT_RE.exec(text);
+      const m = DEF_BRACKET_RE.exec(text);
       if (!m)
         continue;
-      const priority = m[1]?.trim() || undefined;
-      const id = Number.parseInt(m[2], 10);
+      const id = Number.parseInt(m[1], 10);
+      const priority = expandPriorityCode(m[2], priorities);
       const frag = document.createDocumentFragment();
       if (m.index > 0) {
         frag.appendChild(document.createTextNode(text.slice(0, m.index)));
@@ -1283,14 +1328,14 @@ function decorateTaskDefinitions(el) {
     }
   }
 }
-function createReadingViewPostProcessor(index, getTrackers, onNavigate, popover) {
+function createReadingViewPostProcessor(index, getTrackers, getPriorities, onNavigate, popover) {
   return (el, ctx) => {
     const trackers = getTrackers();
     if (trackers.length === 0)
       return;
     const fileTracker = ctx.sourcePath ? findTrackerForFile(ctx.sourcePath, trackers) : null;
     if (fileTracker) {
-      decorateTaskDefinitions(el);
+      decorateTaskDefinitions(el, getPriorities());
     }
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     const textNodes = [];
@@ -1431,11 +1476,7 @@ class IssuesSettingTab extends import_obsidian5.PluginSettingTab {
       await this.addTracker(newFolderInput);
     }));
     new import_obsidian5.Setting(containerEl).setName("Minting").setHeading();
-    new import_obsidian5.Setting(containerEl).setName("Default mint format").setDesc("Syntax inserted when running the 'Mint new issue ID' command.").addDropdown((dropdown) => dropdown.addOption("italic-paren", "*(#123)* — italic parentheses").addOption("paren", "(#123) — plain parentheses").addOption("bare", "#123 — bare ID").setValue(this.plugin.settings.mintFormat).onChange(async (val) => {
-      this.plugin.settings.mintFormat = val;
-      await this.plugin.saveSettings();
-    }));
-    new import_obsidian5.Setting(containerEl).setName("Priority options").setDesc("Comma-separated priorities shown in 'Mint new issue ID with priority...'.").addText((text) => text.setPlaceholder("High, Med, Low").setValue(this.plugin.settings.priorities.join(", ")).onChange(async (val) => {
+    new import_obsidian5.Setting(containerEl).setName("Priority options").setDesc("Comma-separated priorities. Typing [#m, [#h, [#l (case-insensitive) or [#] auto-mints the next ID.").addText((text) => text.setPlaceholder("High, Med, Low").setValue(this.plugin.settings.priorities.join(", ")).onChange(async (val) => {
       this.plugin.settings.priorities = val.split(",").map((s) => s.trim()).filter(Boolean);
       await this.plugin.saveSettings();
     }));
@@ -1462,7 +1503,6 @@ class IssuesSettingTab extends import_obsidian5.PluginSettingTab {
 // src/types.ts
 var DEFAULT_SETTINGS = {
   trackers: [],
-  mintFormat: "italic-paren",
   priorities: ["High", "Med", "Low"]
 };
 
@@ -1474,12 +1514,16 @@ class ObsidianIssuesPlugin extends import_obsidian6.Plugin {
   async onload() {
     await this.loadSettings();
     this.popover = new IssuePopoverManager;
-    this.index = new IssueIndex(this.app.vault, () => this.settings.trackers);
+    this.index = new IssueIndex(this.app.vault, () => this.settings.trackers, () => this.settings.priorities);
     const onNavigate = (def, newLeaf) => {
       navigateToIssue(this.app, def, newLeaf);
     };
-    this.registerEditorExtension(createLivePreviewExtension(this.index, () => this.settings.trackers, onNavigate, this.popover));
-    this.registerMarkdownPostProcessor(createReadingViewPostProcessor(this.index, () => this.settings.trackers, onNavigate, this.popover));
+    this.registerEditorExtension(createLivePreviewExtension(this.index, () => this.settings.trackers, {
+      getPriorities: () => this.settings.priorities,
+      saveSettings: () => this.saveSettings(),
+      onNavigate
+    }, this.popover));
+    this.registerMarkdownPostProcessor(createReadingViewPostProcessor(this.index, () => this.settings.trackers, () => this.settings.priorities, onNavigate, this.popover));
     this.registerView(ISSUES_VIEW_TYPE, (leaf) => new IssuesView(leaf, this));
     this.addRibbonIcon("list-todo", "Open Issues view", () => {
       this.activateIssuesView();

@@ -8,7 +8,6 @@ import {
 } from "obsidian";
 import type ObsidianIssuesPlugin from "./main";
 import { defaultPrefixForFolder, normalizeFolderPath } from "./parser";
-import type { MintFormat } from "./types";
 
 class FolderSuggestModal extends FuzzySuggestModal<TFolder> {
   constructor(
@@ -181,23 +180,10 @@ export class IssuesSettingTab extends PluginSettingTab {
     new Setting(containerEl).setName("Minting").setHeading();
 
     new Setting(containerEl)
-      .setName("Default mint format")
-      .setDesc("Syntax inserted when running the 'Mint new issue ID' command.")
-      .addDropdown((dropdown) =>
-        dropdown
-          .addOption("italic-paren", "*(#123)* — italic parentheses")
-          .addOption("paren", "(#123) — plain parentheses")
-          .addOption("bare", "#123 — bare ID")
-          .setValue(this.plugin.settings.mintFormat)
-          .onChange(async (val) => {
-            this.plugin.settings.mintFormat = val as MintFormat;
-            await this.plugin.saveSettings();
-          })
-      );
-
-    new Setting(containerEl)
       .setName("Priority options")
-      .setDesc("Comma-separated priorities shown in 'Mint new issue ID with priority...'.")
+      .setDesc(
+        "Comma-separated priorities. Typing [#m, [#h, [#l (case-insensitive) or [#] auto-mints the next ID."
+      )
       .addText((text) =>
         text
           .setPlaceholder("High, Med, Low")

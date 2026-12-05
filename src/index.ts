@@ -7,25 +7,21 @@ import {
 } from "./parser";
 import type { IssueDefinition, TrackerConfig } from "./types";
 
-interface IndexedEntry {
-  def: IssueDefinition;
-  isExplicitTag: boolean;
-}
-
 /**
  * Maintains an in-memory index of all issue definitions across configured tracker folders.
  * Keyed by normalized tracker folder -> issue ID -> definition.
  */
 export class IssueIndex {
   /** filePath -> definitions found in that file */
-  private byFile = new Map<string, IndexedEntry[]>();
-  /** normalizedFolder (lowercase) -> Map<issueId, IndexedEntry> */
-  private byTracker = new Map<string, Map<number, IndexedEntry>>();
+  private byFile = new Map<string, IssueDefinition[]>();
+  /** normalizedFolder (lowercase) -> Map<issueId, IssueDefinition> */
+  private byTracker = new Map<string, Map<number, IssueDefinition>>();
   private listeners = new Set<() => void>();
 
   constructor(
     private vault: Vault,
-    private getTrackers: () => TrackerConfig[]
+    private getTrackers: () => TrackerConfig[],
+    private getPriorities: () => string[] = () => ["High", "Med", "Low"]
   ) {}
 
   onChange(listener: () => void): () => void {
@@ -100,7 +96,7 @@ export class IssueIndex {
 
   private indexContent(filePath: string, content: string, tracker: TrackerConfig): void {
     const lines = content.split(/\r?\n/);
-    const entries: IndexedEntry[] = [];
+    const entries: IssueDefinition[] = [];
     let inFence = false;
     let fenceChar = "";
 
@@ -119,24 +115,21 @@ export class IssueIndex {
       }
       if (inFence) continue;
 
-      const parsed = parseTaskDefinition(line);
+      const parsed = parseTaskDefinition(line, this.getPriorities());
       if (!parsed) continue;
 
       entries.push({
-        isExplicitTag: parsed.isExplicitTag,
-        def: {
-          trackerFolder: normalizeFolderPath(tracker.folder),
-          prefix: tracker.prefix,
-          id: parsed.id,
-          priority: parsed.priority,
-          filePath,
-          line: i,
-          title: parsed.title,
-          checked: parsed.checked,
-          rawLine: line,
-          tagStart: parsed.tagStart,
-          tagEnd: parsed.tagEnd,
-        },
+        trackerFolder: normalizeFolderPath(tracker.folder),
+        prefix: tracker.prefix,
+        id: parsed.id,
+        priority: parsed.priority,
+        filePath,
+        line: i,
+        title: parsed.title,
+        checked: parsed.checked,
+        rawLine: line,
+        tagStart: parsed.tagStart,
+        tagEnd: parsed.tagEnd,
       });
     }
 
@@ -151,18 +144,16 @@ export class IssueIndex {
     this.byTracker.clear();
 
     for (const entries of this.byFile.values()) {
-      for (const entry of entries) {
-        const key = entry.def.trackerFolder.toLowerCase();
+      for (const def of entries) {
+        const key = def.trackerFolder.toLowerCase();
         let map = this.byTracker.get(key);
         if (!map) {
-          map = new Map<number, IndexedEntry>();
+          map = new Map<number, IssueDefinition>();
           this.byTracker.set(key, map);
         }
 
-        const existing = map.get(entry.def.id);
-        // Prefer explicit parenthesized tags over bare #ID matches
-        if (!existing || (!existing.isExplicitTag && entry.isExplicitTag)) {
-          map.set(entry.def.id, entry);
+        if (!map.has(def.id)) {
+          map.set(def.id, def);
         }
       }
     }
@@ -180,7 +171,7 @@ export class IssueIndex {
     if (!tracker) return null;
 
     const key = normalizeFolderPath(tracker.folder).toLowerCase();
-    return this.byTracker.get(key)?.get(id)?.def ?? null;
+    return this.byTracker.get(key)?.get(id) ?? null;
   }
 
   /**
@@ -210,13 +201,13 @@ export class IssueIndex {
     if (folder !== undefined) {
       const key = normalizeFolderPath(folder).toLowerCase();
       const map = this.byTracker.get(key);
-      return map ? Array.from(map.values(), (e) => e.def) : [];
+      return map ? Array.from(map.values()) : [];
     }
 
     const all: IssueDefinition[] = [];
     for (const map of this.byTracker.values()) {
-      for (const entry of map.values()) {
-        all.push(entry.def);
+      for (const def of map.values()) {
+        all.push(def);
       }
     }
     return all;
@@ -228,7 +219,7 @@ export class IssueIndex {
   getDefinitionAtLine(filePath: string, line: number): IssueDefinition | null {
     const entries = this.byFile.get(filePath);
     if (!entries) return null;
-    return entries.find((e) => e.def.line === line)?.def ?? null;
+    return entries.find((d) => d.line === line) ?? null;
   }
 
   /**

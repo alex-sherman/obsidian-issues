@@ -51,6 +51,7 @@ declare module "obsidian" {
     setCursor(pos: EditorPosition | number, ch?: number): void;
     getLine(line: number): string;
     setLine(n: number, text: string): void;
+    lineCount(): number;
     replaceRange(replacement: string, from: EditorPosition, to?: EditorPosition): void;
     getSelection(): string;
     replaceSelection(replacement: string): void;
@@ -297,6 +298,9 @@ declare module "@codemirror/view" {
     docChanged: boolean;
     viewportChanged: boolean;
     selectionSet: boolean;
+    transactions: readonly {
+      isUserEvent(event: string): boolean;
+    }[];
   }
 
   export interface EditorView {

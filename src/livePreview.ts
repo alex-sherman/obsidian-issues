@@ -6,6 +6,7 @@ import {
   findIssueReferences,
   findTrackerByPrefix,
   findTrackerForFile,
+  matchAutoMintTrigger,
   parseTaskDefinition,
 } from "./parser";
 import {
@@ -101,10 +102,34 @@ function isLivePreview(state: EditorState): boolean {
   }
 }
 
+export interface LivePreviewCallbacks {
+  getPriorities: () => string[];
+  saveSettings: () => Promise<void>;
+  onNavigate: (def: IssueDefinition, newLeaf: boolean) => void;
+}
+
+function isLineInsideFence(state: EditorState, targetLineNum: number): boolean {
+  let inFence = false;
+  let fenceChar = "";
+  for (let ln = 1; ln <= targetLineNum; ln++) {
+    const fm = /^\s*(`{3,}|~{3,})/.exec(state.doc.line(ln).text);
+    if (fm) {
+      if (!inFence) {
+        inFence = true;
+        fenceChar = fm[1][0];
+      } else if (fm[1][0] === fenceChar) {
+        inFence = false;
+        fenceChar = "";
+      }
+    }
+  }
+  return inFence;
+}
+
 export function createLivePreviewExtension(
   index: IssueIndex,
   getTrackers: () => TrackerConfig[],
-  onNavigate: (def: IssueDefinition, newLeaf: boolean) => void,
+  callbacks: LivePreviewCallbacks,
   popover: IssuePopoverManager
 ): unknown {
   return ViewPlugin.fromClass(
@@ -116,6 +141,9 @@ export function createLivePreviewExtension(
       }
 
       update(update: ViewUpdate): void {
+        if (update.docChanged) {
+          this.maybeAutoMint(update);
+        }
         if (update.docChanged || update.viewportChanged || update.selectionSet) {
           this.decorations = this.buildDecorations(update.view);
         }
@@ -123,6 +151,44 @@ export function createLivePreviewExtension(
 
       destroy(): void {
         popover.hide();
+      }
+
+      private maybeAutoMint(update: ViewUpdate): void {
+        // Only trigger on direct user typing (never on undo, redo, or paste)
+        if (!update.transactions.some((tr) => tr.isUserEvent("input.type"))) return;
+
+        const state = update.state;
+        const ranges = state.selection.ranges;
+        if (ranges.length !== 1 || ranges[0].from !== ranges[0].to) return;
+
+        const sourcePath = getSourceFilePath(state);
+        if (!sourcePath) return;
+
+        const tracker = findTrackerForFile(sourcePath, getTrackers());
+        if (!tracker) return;
+
+        const cursorPos = ranges[0].from;
+        const line = state.doc.lineAt(cursorPos);
+        const cursorCh = cursorPos - line.from;
+
+        const trigger = matchAutoMintTrigger(line.text, cursorCh, callbacks.getPriorities());
+        if (!trigger) return;
+        if (isLineInsideFence(state, line.number)) return;
+
+        const mintedId = index.allocateNextId(tracker);
+        void callbacks.saveSettings();
+
+        const insert = `[#${mintedId}${trigger.priorityCode}]`;
+        const from = line.from + trigger.start;
+        const to = line.from + trigger.end;
+        const view = update.view;
+
+        queueMicrotask(() => {
+          view.dispatch({
+            changes: { from, to, insert },
+            selection: { anchor: from + insert.length },
+          });
+        });
       }
 
       private buildDecorations(view: EditorView): DecorationSet {
@@ -180,7 +246,7 @@ export function createLivePreviewExtension(
             let excludeRange: { start: number; end: number } | undefined;
 
             if (fileTracker) {
-              const def = parseTaskDefinition(text);
+              const def = parseTaskDefinition(text, callbacks.getPriorities());
               if (def) {
                 excludeRange = { start: def.tagStart, end: def.tagEnd };
                 const absFrom = line.from + def.tagStart;
@@ -216,7 +282,7 @@ export function createLivePreviewExtension(
                 from: absFrom,
                 to: absTo,
                 deco: Decoration.replace({
-                  widget: new IssueLinkWidget(ref.raw, target, onNavigate, popover),
+                  widget: new IssueLinkWidget(ref.raw, target, callbacks.onNavigate, popover),
                 }),
               });
             }

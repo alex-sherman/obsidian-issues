@@ -13,81 +13,50 @@ import {
   findTrackerByPrefix,
   findTrackerForFile,
   formatMintedTag,
+  matchAutoMintTrigger,
   parseTaskDefinition,
 } from "../src/parser";
 import type { TrackerConfig } from "../src/types";
 
 describe("parseTaskDefinition", () => {
-  test("parses imported italic priority + ID tags", () => {
-    const def = parseTaskDefinition(
-      "- [ ] **Not clear you can remove attachments from item details** *(Med, #1104)*"
-    );
-    expect(def).not.toBeNull();
-    expect(def!.id).toBe(1104);
-    expect(def!.priority).toBe("Med");
-    expect(def!.checked).toBe(false);
-    expect(def!.isExplicitTag).toBe(true);
-    expect(def!.title).toBe("Not clear you can remove attachments from item details");
+  test("parses bracket shorthand tags case-insensitively on checkboxes, bullets, and headings", () => {
+    const d1 = parseTaskDefinition("- [ ] Prone — allow players to crawl [#1150m]");
+    expect(d1?.id).toBe(1150);
+    expect(d1?.priority).toBe("Med");
+    expect(d1?.checked).toBe(false);
+    expect(d1?.title).toBe("Prone — allow players to crawl");
+
+    const d2 = parseTaskDefinition("- [x] Crash on exit [#1500H]");
+    expect(d2?.id).toBe(1500);
+    expect(d2?.priority).toBe("High");
+    expect(d2?.checked).toBe(true);
+
+    const d3 = parseTaskDefinition("- **Group joining broken** [#1102L]");
+    expect(d3?.id).toBe(1102);
+    expect(d3?.priority).toBe("Low");
+    expect(d3?.title).toBe("Group joining broken");
+
+    const d4 = parseTaskDefinition("- [ ] Simple task [#99]");
+    expect(d4?.id).toBe(99);
+    expect(d4?.priority).toBeUndefined();
+
+    const d5 = parseTaskDefinition("### Major refactor [#42h]");
+    expect(d5?.id).toBe(42);
+    expect(d5?.priority).toBe("High");
   });
 
-  test("parses task with em-dash description after tag", () => {
-    const def = parseTaskDefinition(
-      "- [x] **Prone** *(Med, #1150)* — allow players to lay down and crawl"
-    );
-    expect(def).not.toBeNull();
-    expect(def!.id).toBe(1150);
-    expect(def!.priority).toBe("Med");
-    expect(def!.checked).toBe(true);
-    expect(def!.title).toBe("Prone — allow players to lay down and crawl");
-  });
-
-  test("parses parenthesized ID without priority", () => {
-    const def = parseTaskDefinition("- [ ] Add rain sound *(#1575)*");
-    expect(def).not.toBeNull();
-    expect(def!.id).toBe(1575);
-    expect(def!.priority).toBeUndefined();
-    expect(def!.isExplicitTag).toBe(true);
-  });
-
-  test("falls back to bare #ID on task line", () => {
-    const def = parseTaskDefinition("- [ ] Quick fix #42");
-    expect(def).not.toBeNull();
-    expect(def!.id).toBe(42);
-    expect(def!.isExplicitTag).toBe(false);
-    expect(def!.title).toBe("Quick fix");
-  });
-
-  test("parses regular bullet items with priority, year, or multi-part labels", () => {
-    const d1 = parseTaskDefinition("- **Group joining with cars is broken** *(Low, #1102)*");
-    expect(d1?.id).toBe(1102);
-    expect(d1?.priority).toBe("Low");
-    expect(d1?.title).toBe("Group joining with cars is broken");
-
-    const d2 = parseTaskDefinition("- **Shirt crafting is broken** *(2024, #1106)*");
-    expect(d2?.id).toBe(1106);
-    expect(d2?.priority).toBe("2024");
-
-    const d3 = parseTaskDefinition("- **Travel bug** *(Low, 2024, #1108)*");
-    expect(d3?.id).toBe(1108);
-    expect(d3?.priority).toBe("Low, 2024");
-  });
-
-  test("does not treat bare #ID on regular bullet as a definition", () => {
-    expect(parseTaskDefinition("- Follow up on #1102")).toBeNull();
-  });
-
-  test("ignores non-task lines", () => {
-    expect(parseTaskDefinition("Just a note mentioning *(Med, #1104)*")).toBeNull();
-  });
-
-  test("ignores tags inside inline code", () => {
-    expect(parseTaskDefinition("- [ ] Document `*(Med, #1104)*` format")).toBeNull();
+  test("ignores non-bracket formats, markdown links, inline code, and plain prose", () => {
+    expect(parseTaskDefinition("- [ ] Old style *(Med, #1104)*")).toBeNull();
+    expect(parseTaskDefinition("- [ ] Bare reference #1104")).toBeNull();
+    expect(parseTaskDefinition("- [ ] See [#1234](https://example.com)")).toBeNull();
+    expect(parseTaskDefinition("- [ ] Document `[#1104m]` format")).toBeNull();
+    expect(parseTaskDefinition("Plain prose mentioning [#1104m]")).toBeNull();
   });
 });
 
 describe("findIssueReferences", () => {
   test("finds local and cross-folder references while excluding own definition tag", () => {
-    const line = "- [ ] Fix audio *(Med, #1580)* — blocked by #1104 and FaffGames#22";
+    const line = "- [ ] Fix audio — blocked by #1104 and FaffGames#22 [#1580m]";
     const def = parseTaskDefinition(line)!;
     const refs = findIssueReferences(line, { start: def.tagStart, end: def.tagEnd });
 
@@ -97,10 +66,46 @@ describe("findIssueReferences", () => {
     ]);
   });
 
-  test("skips inline code and URL fragments", () => {
-    const line = "See `#100`, https://example.com/page#200, and [link](https://a.com#300) vs #400";
+  test("skips inline code and markdown links/URLs", () => {
+    const line = "See `#100`, https://example.com/page#200, and [#300](https://a.com#301) vs #400";
     const refs = findIssueReferences(line);
     expect(refs.map((r) => r.raw)).toEqual(["#400"]);
+  });
+});
+
+describe("matchAutoMintTrigger", () => {
+  const priorities = ["High", "Med", "Low"];
+
+  test("matches [#m, [#H, [#l with or without auto-closed ]", () => {
+    // Auto-paired bracket: cursor is right after 'm' in `[#m]`
+    const linePaired = "- [ ] Fix audio [#m]";
+    expect(matchAutoMintTrigger(linePaired, 19, priorities)).toEqual({
+      start: 16,
+      end: 20,
+      priorityCode: "m",
+    });
+
+    // No auto-paired bracket: cursor at end of `[#H`
+    const lineOpen = "- [ ] Fix audio [#H";
+    expect(matchAutoMintTrigger(lineOpen, 19, priorities)).toEqual({
+      start: 16,
+      end: 19,
+      priorityCode: "h",
+    });
+  });
+
+  test("matches [#] for no-priority minting", () => {
+    const line = "- [ ] Fix audio [#]";
+    expect(matchAutoMintTrigger(line, 19, priorities)).toEqual({
+      start: 16,
+      end: 19,
+      priorityCode: "",
+    });
+  });
+
+  test("ignores unknown priority letters and inline code", () => {
+    expect(matchAutoMintTrigger("- [ ] Test [#x]", 14, priorities)).toBeNull();
+    expect(matchAutoMintTrigger("- [ ] Test `[#m]`", 15, priorities)).toBeNull();
   });
 });
 
@@ -129,25 +134,18 @@ describe("tracker matching", () => {
 });
 
 describe("computeMintInsertion & formatMintedTag", () => {
-  test("formats minted tags", () => {
-    expect(formatMintedTag(1575, "italic-paren")).toBe("*(#1575)*");
-    expect(formatMintedTag(1575, "italic-paren", "Med")).toBe("*(Med, #1575)*");
-    expect(formatMintedTag(1575, "paren", "High")).toBe("(High, #1575)");
-    expect(formatMintedTag(1575, "bare")).toBe("#1575");
+  test("formats minted bracket tags", () => {
+    expect(formatMintedTag(1575)).toBe("[#1575]");
+    expect(formatMintedTag(1575, "Med")).toBe("[#1575m]");
+    expect(formatMintedTag(1575, "High")).toBe("[#1575h]");
+    expect(formatMintedTag(1575, "Low")).toBe("[#1575l]");
   });
 
-  test("inserts before em-dash on task lines", () => {
+  test("appends at end of task line", () => {
     const line = "- [ ] Prone — allow players to crawl";
-    const res = computeMintInsertion(line, 10, "*(#1575)*");
+    const res = computeMintInsertion(line, 10, "[#1575m]");
     const result = line.slice(0, res.ch) + res.text + line.slice(res.ch);
-    expect(result).toBe("- [ ] Prone *(#1575)* — allow players to crawl");
-  });
-
-  test("appends at end of task line without em-dash", () => {
-    const line = "- [ ] Add showers";
-    const res = computeMintInsertion(line, 8, "*(Med, #1576)*");
-    const result = line.slice(0, res.ch) + res.text + line.slice(res.ch);
-    expect(result).toBe("- [ ] Add showers *(Med, #1576)*");
+    expect(result).toBe("- [ ] Prone — allow players to crawl [#1575m]");
   });
 });
 
@@ -155,14 +153,14 @@ describe("IssueIndex & monotonic allocation", () => {
   test("indexes files, skips code fences, resolves local + cross-folder, and allocates monotonically", async () => {
     const files: Record<string, string> = {
       "Xurb/Backlog.md": [
-        "- [ ] Emotes *(Low, #1316)*",
-        "- [ ] Pets *(Low, #1574)*",
+        "- [ ] Emotes [#1316l]",
+        "- [ ] Pets [#1574L]",
         "```md",
-        "- [ ] Fake inside code *(High, #9999)*",
+        "- [ ] Fake inside code [#9999h]",
         "```",
       ].join("\n"),
       "Xurb/Notes.md": "- [ ] Follow up on #1316",
-      "Alex/TODO.md": "- [ ] Buy groceries *(#12)*",
+      "Alex/TODO.md": "- [ ] Buy groceries [#12]",
     };
 
     const trackers: TrackerConfig[] = [
@@ -178,27 +176,22 @@ describe("IssueIndex & monotonic allocation", () => {
     const index = new IssueIndex(fakeVault as never, () => trackers);
     await index.rebuildAll();
 
-    // Skips fenced #9999
     expect(index.getMaxIdForFolder("Xurb")).toBe(1574);
     expect(index.getCountForFolder("Xurb")).toBe(2);
 
-    // Explicit definition in Backlog.md wins over bare reference in Notes.md
     const local = index.resolve(1316, "Xurb/Notes.md");
     expect(local?.filePath).toBe("Xurb/Backlog.md");
     expect(local?.line).toBe(0);
     expect(local?.priority).toBe("Low");
 
-    // Cross-folder resolution using prefix
     const cross = index.resolve(1574, "Alex/TODO.md", "xurb");
     expect(cross?.filePath).toBe("Xurb/Backlog.md");
     expect(cross?.title).toBe("Pets");
 
-    // Monotonic allocation starts at max + 1 and never decreases
     expect(index.allocateNextId(trackers[0])).toBe(1575);
     expect(index.allocateNextId(trackers[0])).toBe(1576);
     expect(trackers[0].nextId).toBe(1577);
 
-    // getIssuesForFolder returns folder-scoped or all issues
     expect(index.getIssuesForFolder("Xurb").map((i) => i.id).sort((a, b) => a - b)).toEqual([
       1316, 1574,
     ]);
@@ -206,7 +199,7 @@ describe("IssueIndex & monotonic allocation", () => {
   });
 });
 
-describe("filterAndSortIssues & toggleCheckboxOnLine", () => {
+describe("filterAndSortIssues & checkbox helpers", () => {
   const sample = [
     {
       trackerFolder: "Xurb",
@@ -217,9 +210,9 @@ describe("filterAndSortIssues & toggleCheckboxOnLine", () => {
       line: 5,
       title: "Remove attachments",
       checked: false,
-      rawLine: "- [ ] Remove attachments *(Med, #1104)*",
+      rawLine: "- [ ] Remove attachments [#1104m]",
       tagStart: 25,
-      tagEnd: 39,
+      tagEnd: 33,
     },
     {
       trackerFolder: "Xurb",
@@ -230,9 +223,9 @@ describe("filterAndSortIssues & toggleCheckboxOnLine", () => {
       line: 2,
       title: "Emotes",
       checked: true,
-      rawLine: "- [x] Emotes *(Low, #1316)*",
+      rawLine: "- [x] Emotes [#1316l]",
       tagStart: 13,
-      tagEnd: 27,
+      tagEnd: 21,
     },
     {
       trackerFolder: "Xurb",
@@ -243,9 +236,9 @@ describe("filterAndSortIssues & toggleCheckboxOnLine", () => {
       line: 10,
       title: "Crash on car exit",
       checked: false,
-      rawLine: "- [ ] Crash on car exit *(High, #1500)*",
+      rawLine: "- [ ] Crash on car exit [#1500h]",
       tagStart: 24,
-      tagEnd: 39,
+      tagEnd: 32,
     },
   ];
 
@@ -299,11 +292,11 @@ describe("filterAndSortIssues & toggleCheckboxOnLine", () => {
   });
 
   test("toggles checkboxes cleanly and ignores plain bullets", () => {
-    expect(toggleCheckboxOnLine("- [ ] Pets *(Low, #1574)*")).toBe("- [x] Pets *(Low, #1574)*");
-    expect(toggleCheckboxOnLine("  - [X] Done *(#1)*")).toBe("  - [ ] Done *(#1)*");
-    expect(toggleCheckboxOnLine("- Plain bullet *(Low, #1102)*")).toBeNull();
-    expect(setCheckboxOnLine("- [ ] Pets *(#1)*", true)).toBe("- [x] Pets *(#1)*");
-    expect(setCheckboxOnLine("- [x] Pets *(#1)*", false)).toBe("- [ ] Pets *(#1)*");
+    expect(toggleCheckboxOnLine("- [ ] Pets [#1574l]")).toBe("- [x] Pets [#1574l]");
+    expect(toggleCheckboxOnLine("  - [X] Done [#1]")).toBe("  - [ ] Done [#1]");
+    expect(toggleCheckboxOnLine("- Plain bullet [#1102l]")).toBeNull();
+    expect(setCheckboxOnLine("- [ ] Pets [#1]", true)).toBe("- [x] Pets [#1]");
+    expect(setCheckboxOnLine("- [x] Pets [#1]", false)).toBe("- [ ] Pets [#1]");
     expect(getCheckboxCharIndex("  - [ ] Pets")).toBe(5);
     expect(getCheckboxCharIndex("- Plain bullet")).toBe(-1);
   });

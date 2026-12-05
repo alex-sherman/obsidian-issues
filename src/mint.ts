@@ -42,7 +42,7 @@ export async function mintIssueAtCursor(
   const mintedId = ctx.index.allocateNextId(tracker);
   await ctx.saveSettings();
 
-  const tag = formatMintedTag(mintedId, ctx.settings.mintFormat, priority);
+  const tag = formatMintedTag(mintedId, priority);
   const cursor = editor.getCursor();
   const lineText = editor.getLine(cursor.line);
   const { ch, text } = computeMintInsertion(lineText, cursor.ch, tag);

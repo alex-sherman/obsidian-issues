@@ -7,19 +7,14 @@ export interface TrackerConfig {
   nextId: number;
 }
 
-export type MintFormat = "italic-paren" | "paren" | "bare";
-
 export interface IssuesPluginSettings {
   trackers: TrackerConfig[];
-  /** Format used when minting a new issue ID */
-  mintFormat: MintFormat;
   /** Priority choices shown in the "Mint new issue ID with priority..." modal */
   priorities: string[];
 }
 
 export const DEFAULT_SETTINGS: IssuesPluginSettings = {
   trackers: [],
-  mintFormat: "italic-paren",
   priorities: ["High", "Med", "Low"],
 };
 

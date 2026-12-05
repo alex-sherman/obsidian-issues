@@ -19,18 +19,26 @@ export default class ObsidianIssuesPlugin extends Plugin {
     await this.loadSettings();
 
     this.popover = new IssuePopoverManager();
-    this.index = new IssueIndex(this.app.vault, () => this.settings.trackers);
+    this.index = new IssueIndex(
+      this.app.vault,
+      () => this.settings.trackers,
+      () => this.settings.priorities
+    );
 
     const onNavigate = (def: Parameters<typeof navigateToIssue>[1], newLeaf: boolean) => {
       void navigateToIssue(this.app, def, newLeaf);
     };
 
-    // Live Preview (CodeMirror 6)
+    // Live Preview & auto-mint trigger (CodeMirror 6)
     this.registerEditorExtension(
       createLivePreviewExtension(
         this.index,
         () => this.settings.trackers,
-        onNavigate,
+        {
+          getPriorities: () => this.settings.priorities,
+          saveSettings: () => this.saveSettings(),
+          onNavigate,
+        },
         this.popover
       )
     );
@@ -40,6 +48,7 @@ export default class ObsidianIssuesPlugin extends Plugin {
       createReadingViewPostProcessor(
         this.index,
         () => this.settings.trackers,
+        () => this.settings.priorities,
         onNavigate,
         this.popover
       )
