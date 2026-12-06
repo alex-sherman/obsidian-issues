@@ -32,6 +32,7 @@ export default class ObsidianIssuesPlugin extends Plugin {
     this.registerEditorExtension(createLivePreviewExtension(this));
     this.registerMarkdownPostProcessor(createReadingViewPostProcessor(this));
     this.registerView(ISSUES_VIEW_TYPE, (leaf) => new IssuesView(leaf, this));
+    this.registerObsidianProtocolHandler("issue", (params) => void this.handleIssueUri(params));
     this.addRibbonIcon("list-todo", "Open Issues view", () => void this.activateIssuesView());
 
     this.addCommand({
@@ -86,6 +87,37 @@ export default class ObsidianIssuesPlugin extends Plugin {
     return embed
       ? createIssueCardEl(label, def, this.openIssue, this.toggleIssue)
       : createReferenceLinkEl(label, def, this.openIssue, this.popover);
+  }
+
+  private async handleIssueUri(params: Record<string, string>): Promise<void> {
+    let prefix = params.prefix?.trim() || "";
+    let id = Number.parseInt(params.id ?? "", 10);
+
+    if ((!prefix || !Number.isFinite(id)) && params.ref) {
+      const m = /^([A-Za-z][A-Za-z0-9_-]*)?#(\d+)$/.exec(params.ref.trim());
+      if (m) {
+        prefix = prefix || m[1] || "";
+        id = Number.parseInt(m[2], 10);
+      }
+    }
+
+    if (!Number.isFinite(id)) {
+      new Notice("Obsidian Issues: invalid issue URI.");
+      return;
+    }
+
+    let def = this.index.resolve(id, "", prefix || undefined);
+    if (!def) {
+      await this.rescanAll();
+      def = this.index.resolve(id, "", prefix || undefined);
+    }
+
+    if (!def) {
+      new Notice(`Issue ${prefix ? `${prefix}#${id}` : `#${id}`} not found.`);
+      return;
+    }
+
+    this.openIssue(def, false);
   }
 
   async activateIssuesView(): Promise<void> {

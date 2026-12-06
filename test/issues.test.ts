@@ -12,18 +12,18 @@ import {
 
 describe("parseTaskDefinition", () => {
   test("parses bracket shorthand tags case-insensitively on checkboxes, bullets, and headings", () => {
-    const d1 = parseTaskDefinition("- [ ] Prone — allow players to crawl [#1150m]");
+    const d1 = parseTaskDefinition("- [ ] Prone — allow players to crawl [m#1150]");
     expect(d1?.id).toBe(1150);
     expect(d1?.priority).toBe("M");
     expect(d1?.checked).toBe(false);
     expect(d1?.title).toBe("Prone — allow players to crawl");
 
-    const d2 = parseTaskDefinition("- [x] Crash on exit [#1500H]");
+    const d2 = parseTaskDefinition("- [x] Crash on exit [H#1500]");
     expect(d2?.id).toBe(1500);
     expect(d2?.priority).toBe("H");
     expect(d2?.checked).toBe(true);
 
-    const d3 = parseTaskDefinition("- **Group joining broken** [#1102L]");
+    const d3 = parseTaskDefinition("- **Group joining broken** [L#1102]");
     expect(d3?.id).toBe(1102);
     expect(d3?.priority).toBe("L");
     expect(d3?.title).toBe("Group joining broken");
@@ -32,7 +32,7 @@ describe("parseTaskDefinition", () => {
     expect(d4?.id).toBe(99);
     expect(d4?.priority).toBeUndefined();
 
-    const d5 = parseTaskDefinition("### Major refactor [#42c]");
+    const d5 = parseTaskDefinition("### Major refactor [c#42]");
     expect(d5?.id).toBe(42);
     expect(d5?.priority).toBe("C");
   });
@@ -40,16 +40,16 @@ describe("parseTaskDefinition", () => {
   test("ignores non-bracket formats, unknown priority letters, markdown links, inline code, and plain prose", () => {
     expect(parseTaskDefinition("- [ ] Old style *(Med, #1104)*")).toBeNull();
     expect(parseTaskDefinition("- [ ] Bare reference #1104")).toBeNull();
-    expect(parseTaskDefinition("- [ ] Unknown priority [#1104x]")).toBeNull();
+    expect(parseTaskDefinition("- [ ] Unknown priority [x#1104]")).toBeNull();
     expect(parseTaskDefinition("- [ ] See [#1234](https://example.com)")).toBeNull();
-    expect(parseTaskDefinition("- [ ] Document `[#1104m]` format")).toBeNull();
-    expect(parseTaskDefinition("Plain prose mentioning [#1104m]")).toBeNull();
+    expect(parseTaskDefinition("- [ ] Document `[m#1104]` format")).toBeNull();
+    expect(parseTaskDefinition("Plain prose mentioning [m#1104]")).toBeNull();
   });
 });
 
 describe("findIssueReferences", () => {
   test("finds local, cross-folder, and card embed references while excluding own definition tag", () => {
-    const line = "- [ ] Fix audio — blocked by #1104, !#1316, FaffGames#22, !Xurb#99 [#1580m]";
+    const line = "- [ ] Fix audio — blocked by #1104, !#1316, FaffGames#22, !Xurb#99 [m#1580]";
     const def = parseTaskDefinition(line)!;
     const refs = findIssueReferences(line, { start: def.tagStart, end: def.tagEnd });
 
@@ -68,13 +68,13 @@ describe("findIssueReferences", () => {
 });
 
 describe("matchAutoMintTrigger", () => {
-  test("matches [#c, [#h, [#m, [#l (case-insensitive) with or without auto-closed ]", () => {
-    expect(matchAutoMintTrigger("- [ ] Fix audio [#m]", 19)).toEqual({
+  test("matches [c#, [h#, [m#, [l# (case-insensitive) with or without auto-closed ]", () => {
+    expect(matchAutoMintTrigger("- [ ] Fix audio [m#]", 19)).toEqual({
       start: 16,
       end: 20,
       priorityCode: "m",
     });
-    expect(matchAutoMintTrigger("- [ ] Fix audio [#C", 19)).toEqual({
+    expect(matchAutoMintTrigger("- [ ] Fix audio [C#", 19)).toEqual({
       start: 16,
       end: 19,
       priorityCode: "c",
@@ -90,8 +90,8 @@ describe("matchAutoMintTrigger", () => {
   });
 
   test("ignores unknown priority letters and inline code", () => {
-    expect(matchAutoMintTrigger("- [ ] Test [#x]", 14)).toBeNull();
-    expect(matchAutoMintTrigger("- [ ] Test `[#m]`", 15)).toBeNull();
+    expect(matchAutoMintTrigger("- [ ] Test [x#]", 14)).toBeNull();
+    expect(matchAutoMintTrigger("- [ ] Test `[m#]`", 15)).toBeNull();
   });
 });
 
@@ -119,10 +119,10 @@ describe("IssueIndex & filterAndSortIssues", () => {
   test("indexes files, skips code fences, resolves local + cross-folder, and allocates monotonically", async () => {
     const files: Record<string, string> = {
       "Xurb/Backlog.md": [
-        "- [ ] Emotes [#1316l]",
-        "- [x] Pets [#1574L]",
+        "- [ ] Emotes [l#1316]",
+        "- [x] Pets [L#1574]",
         "```md",
-        "- [ ] Fake inside code [#9999h]",
+        "- [ ] Fake inside code [h#9999]",
         "```",
       ].join("\n"),
       "Xurb/Notes.md": "- [ ] Follow up on #1316",

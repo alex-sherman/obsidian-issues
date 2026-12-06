@@ -59,7 +59,7 @@ export interface AutoMintMatch {
 const TASK_LINE_RE = /^(\s*(?:[-*+]|\d+\.)\s+\[([ xX])\]\s+)(.*)$/;
 const BULLET_LINE_RE = /^(\s*(?:[-*+]|\d+\.)\s+)(.*)$/;
 const HEADING_LINE_RE = /^(\s*#{1,6}\s+)(.*)$/;
-const BRACKET_TAG_RE = /\[#(\d+)([chml])?\](?!\()/gi;
+const BRACKET_TAG_RE = /\[([chml])?#(\d+)\](?!\()/gi;
 const ISSUE_REF_RE = /(?:^|[^\w/#&!])(!)?(?:([A-Za-z][A-Za-z0-9_-]*)#(\d+)|#(\d+))(?![\w#])/g;
 const IGNORED_SPAN_RE = /`+[^`]*`+|\[[^\]]*\]\([^)\s]+\)|https?:\/\/\S+/g;
 const FENCE_RE = /^\s*(`{3,}|~{3,})/;
@@ -156,7 +156,7 @@ export function parseTaskDefinition(line: string): ParsedTaskDefinition | null {
     const end = start + m[0].length;
     if (overlapsAny(start, end, ignored)) continue;
 
-    const id = Number.parseInt(m[1], 10);
+    const id = Number.parseInt(m[2], 10);
     if (!Number.isFinite(id)) continue;
 
     const title = (line.slice(prefixLen, start) + " " + line.slice(end))
@@ -167,7 +167,7 @@ export function parseTaskDefinition(line: string): ParsedTaskDefinition | null {
 
     return {
       id,
-      priority: expandPriorityCode(m[2]),
+      priority: expandPriorityCode(m[1]),
       checked: taskMatch ? taskMatch[2].toLowerCase() === "x" : false,
       hasCheckbox: Boolean(taskMatch),
       title,
@@ -214,7 +214,7 @@ export function matchAutoMintTrigger(line: string, cursorCh: number): AutoMintMa
     return overlapsAny(start, cursorCh, ignored) ? null : { start, end: cursorCh, priorityCode: "" };
   }
 
-  const m = /\[#([chml])$/i.exec(before);
+  const m = /\[([chml])#$/i.exec(before);
   if (!m) return null;
 
   const start = cursorCh - 3;

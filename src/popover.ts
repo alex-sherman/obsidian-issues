@@ -29,7 +29,19 @@ export async function navigateToIssue(
     return;
   }
 
+  const activeView = app.workspace.getActiveViewOfType(MarkdownView);
+  const inPreview = activeView?.getMode() === "preview";
   const leaf = app.workspace.getLeaf(openInNewLeaf ? "tab" : false);
+
+  if (inPreview) {
+    await leaf.openFile(file, {
+      active: true,
+      state: { mode: "preview" },
+      eState: { line: def.line },
+    });
+    return;
+  }
+
   await leaf.openFile(file, { active: true });
 
   if (leaf.view instanceof MarkdownView && leaf.view.getMode() === "source") {

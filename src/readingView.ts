@@ -9,7 +9,7 @@ import {
 import { createDefinitionBadgeEl } from "./popover";
 
 const SKIP_SELECTOR = "code, pre, a, script, style, .oi-issue-def, .oi-issue-link, .oi-issue-card";
-const DEF_BRACKET_RE = /\[#(\d+)([chml])?\]/i;
+const DEF_BRACKET_RE = /\[([chml])?#(\d+)\]/i;
 
 export function createReadingViewPostProcessor(plugin: ObsidianIssuesPlugin): MarkdownPostProcessor {
   return (el, ctx) => {
@@ -28,7 +28,7 @@ export function createReadingViewPostProcessor(plugin: ObsidianIssuesPlugin): Ma
 
           const frag = document.createDocumentFragment();
           if (m.index > 0) frag.appendChild(document.createTextNode(text.slice(0, m.index)));
-          frag.appendChild(createDefinitionBadgeEl(Number.parseInt(m[1], 10), expandPriorityCode(m[2])));
+          frag.appendChild(createDefinitionBadgeEl(Number.parseInt(m[2], 10), expandPriorityCode(m[1])));
           if (m.index + m[0].length < text.length) {
             frag.appendChild(document.createTextNode(text.slice(m.index + m[0].length)));
           }

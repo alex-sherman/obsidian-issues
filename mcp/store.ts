@@ -1,0 +1,333 @@
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, join, relative, resolve, sep } from "node:path";
+import { filterAndSortIssues, type SortMode, type StatusFilter } from "../src/index";
+import {
+  defaultPrefixForFolder,
+  expandPriorityCode,
+  getFencedLines,
+  normalizeFolderPath,
+  parseTaskDefinition,
+  toggleCheckboxOnLine,
+  type IssueDefinition,
+  type IssuesPluginSettings,
+  type TrackerConfig,
+} from "../src/parser";
+
+export interface ProjectStoreOptions {
+  vaultPath: string;
+  project: string;
+  vaultName?: string;
+}
+
+export interface IssueRecord {
+  ref: string;
+  id: number;
+  priority?: string;
+  checked: boolean;
+  hasCheckbox: boolean;
+  title: string;
+  /** Path relative to the project folder (e.g. "Character.md") */
+  file: string;
+  /** 1-based line number */
+  line: number;
+  uri: string;
+  link: string;
+}
+
+export interface IssueDetailRecord extends IssueRecord {
+  /** Indented sub-bullets / notes directly under this issue */
+  details: string[];
+}
+
+export class ProjectIssueStore {
+  readonly vaultPath: string;
+  readonly vaultName: string;
+  readonly projectFolder: string;
+  readonly projectRoot: string;
+  readonly prefix: string;
+  private readonly dataJsonPath: string;
+
+  constructor(opts: ProjectStoreOptions) {
+    this.vaultPath = resolve(opts.vaultPath);
+    this.vaultName = (opts.vaultName || basename(this.vaultPath)).trim();
+    this.dataJsonPath = join(this.vaultPath, ".obsidian", "plugins", "obsidian-issues", "data.json");
+
+    const tracker = this.resolveTracker(opts.project);
+    this.projectFolder = normalizeFolderPath(tracker.folder);
+    this.prefix = tracker.prefix;
+    this.projectRoot = resolve(this.vaultPath, this.projectFolder);
+
+    if (!this.isInside(this.vaultPath, this.projectRoot)) {
+      throw new Error(`Project folder "${this.projectFolder}" escapes vault root.`);
+    }
+  }
+
+  private resolveTracker(project: string): TrackerConfig {
+    const target = normalizeFolderPath(project).toLowerCase();
+    const saved = this.readDataJson();
+    const match = saved?.trackers?.find(
+      (t) =>
+        t.prefix.trim().toLowerCase() === target ||
+        normalizeFolderPath(t.folder).toLowerCase() === target
+    );
+    if (match) return match;
+
+    const folder = normalizeFolderPath(project);
+    return { folder, prefix: defaultPrefixForFolder(folder), nextId: 1 };
+  }
+
+  private readDataJson(): IssuesPluginSettings | null {
+    if (!existsSync(this.dataJsonPath)) return null;
+    try {
+      return JSON.parse(readFileSync(this.dataJsonPath, "utf8")) as IssuesPluginSettings;
+    } catch {
+      return null;
+    }
+  }
+
+  private isInside(root: string, candidate: string): boolean {
+    const rel = relative(root, candidate);
+    return rel === "" || (!rel.startsWith("..") && !rel.startsWith(sep) && !/^[a-zA-Z]:/.test(rel));
+  }
+
+  private resolveProjectFile(relPath: string): string {
+    const cleaned = relPath.trim().replace(/\\/g, "/").replace(/^\/+/, "");
+    const withExt = /\.md$/i.test(cleaned) ? cleaned : `${cleaned}.md`;
+    const abs = resolve(this.projectRoot, withExt);
+    if (!this.isInside(this.projectRoot, abs)) {
+      throw new Error(`Access denied: "${relPath}" is outside project "${this.prefix}".`);
+    }
+    return abs;
+  }
+
+  formatUri(id: number): string {
+    const params = new URLSearchParams({
+      vault: this.vaultName,
+      prefix: this.prefix,
+      id: String(id),
+    });
+    return `obsidian://issue?${params.toString()}`;
+  }
+
+  formatLink(id: number): string {
+    return `[${this.prefix}#${id}](${this.formatUri(id)})`;
+  }
+
+  private toRecord(def: IssueDefinition): IssueRecord {
+    const rel = this.projectFolder
+      ? def.filePath.replace(new RegExp(`^${this.projectFolder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/`, "i"), "")
+      : def.filePath;
+    return {
+      ref: `${this.prefix}#${def.id}`,
+      id: def.id,
+      priority: def.priority,
+      checked: def.checked,
+      hasCheckbox: def.hasCheckbox,
+      title: def.title,
+      file: rel,
+      line: def.line + 1,
+      uri: this.formatUri(def.id),
+      link: this.formatLink(def.id),
+    };
+  }
+
+  private walkMarkdownFiles(dir: string): string[] {
+    if (!existsSync(dir)) return [];
+    const results: string[] = [];
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name.startsWith(".")) continue;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        results.push(...this.walkMarkdownFiles(full));
+      } else if (entry.isFile() && entry.name.toLowerCase().endsWith(".md")) {
+        results.push(full);
+      }
+    }
+    return results;
+  }
+
+  private scanProject(): IssueDefinition[] {
+    const defs: IssueDefinition[] = [];
+    for (const absPath of this.walkMarkdownFiles(this.projectRoot)) {
+      const vaultRel = relative(this.vaultPath, absPath).replace(/\\/g, "/");
+      const lines = readFileSync(absPath, "utf8").split(/\r?\n/);
+      const fenced = getFencedLines(lines);
+
+      for (let i = 0; i < lines.length; i++) {
+        if (fenced.has(i)) continue;
+        const parsed = parseTaskDefinition(lines[i]);
+        if (parsed) {
+          defs.push({
+            trackerFolder: this.projectFolder,
+            prefix: this.prefix,
+            filePath: vaultRel,
+            line: i,
+            ...parsed,
+          });
+        }
+      }
+    }
+    return defs;
+  }
+
+  private parseIdArg(raw: string | number): number {
+    if (typeof raw === "number" && Number.isFinite(raw)) return Math.trunc(raw);
+    const str = String(raw).trim();
+    const m = /^(?:([A-Za-z][A-Za-z0-9_-]*)#)?#?(\d+)$/.exec(str);
+    if (!m) throw new Error(`Invalid issue reference: "${raw}".`);
+    if (m[1] && m[1].toLowerCase() !== this.prefix.toLowerCase()) {
+      throw new Error(`Issue "${raw}" belongs to another project (this server only has access to "${this.prefix}").`);
+    }
+    return Number.parseInt(m[2], 10);
+  }
+
+  listIssues(opts?: {
+    status?: StatusFilter;
+    priority?: string;
+    search?: string;
+    file?: string;
+    sort?: SortMode;
+    limit?: number;
+  }): { project: string; total: number; issues: IssueRecord[] } {
+    let defs = this.scanProject();
+    if (opts?.file) {
+      const target = opts.file.trim().toLowerCase();
+      defs = defs.filter((d) => d.filePath.toLowerCase().includes(target));
+    }
+
+    const filtered = filterAndSortIssues(defs, {
+      status: opts?.status ?? "all",
+      priority: opts?.priority ?? "",
+      search: opts?.search ?? "",
+      sort: opts?.sort ?? "id-desc",
+    });
+
+    const limited = opts?.limit && opts.limit > 0 ? filtered.slice(0, opts.limit) : filtered;
+    return {
+      project: this.prefix,
+      total: filtered.length,
+      issues: limited.map((d) => this.toRecord(d)),
+    };
+  }
+
+  getIssue(rawId: string | number): IssueDetailRecord {
+    const id = this.parseIdArg(rawId);
+    const def = this.scanProject().find((d) => d.id === id);
+    if (!def) throw new Error(`Issue ${this.prefix}#${id} not found.`);
+
+    const absPath = resolve(this.vaultPath, def.filePath);
+    const lines = readFileSync(absPath, "utf8").split(/\r?\n/);
+    const baseIndent = (lines[def.line] ?? "").match(/^(\s*)/)?.[1].length ?? 0;
+    const details: string[] = [];
+
+    for (let i = def.line + 1; i < lines.length; i++) {
+      const line = lines[i];
+      if (line.trim() === "") break;
+      const indent = line.match(/^(\s*)/)?.[1].length ?? 0;
+      if (indent <= baseIndent) break;
+      details.push(line);
+    }
+
+    return { ...this.toRecord(def), details };
+  }
+
+  createIssue(opts: {
+    file: string;
+    title: string;
+    priority?: string;
+    section?: string;
+    checkbox?: boolean;
+  }): IssueRecord {
+    const title = opts.title.trim();
+    if (!title) throw new Error("Issue title cannot be empty.");
+
+    const prioCode = opts.priority?.trim().toLowerCase() ?? "";
+    if (prioCode && !expandPriorityCode(prioCode)) {
+      throw new Error(`Invalid priority "${opts.priority}". Use C, H, M, or L.`);
+    }
+
+    const absPath = this.resolveProjectFile(opts.file);
+    const id = this.allocateAndPersistNextId();
+    const tag = `[${prioCode}#${id}]`;
+    const prefix = opts.checkbox === false ? "-" : "- [ ]";
+    const newLine = `${prefix} ${title} ${tag}`;
+
+    mkdirSync(resolve(absPath, ".."), { recursive: true });
+    const existing = existsSync(absPath) ? readFileSync(absPath, "utf8") : "";
+    const eol = existing.includes("\r\n") ? "\r\n" : "\n";
+    const lines = existing ? existing.split(/\r?\n/) : [];
+
+    let insertAt = lines.length;
+    if (opts.section) {
+      const target = opts.section.trim().toLowerCase();
+      const headingIdx = lines.findIndex((l) => {
+        const m = /^#{1,6}\s+(.*)$/.exec(l.trim());
+        return m && m[1].trim().toLowerCase() === target;
+      });
+      if (headingIdx !== -1) {
+        insertAt = headingIdx + 1;
+        while (insertAt < lines.length && !/^#{1,6}\s+/.test(lines[insertAt].trim())) {
+          insertAt++;
+        }
+        while (insertAt > headingIdx + 1 && lines[insertAt - 1].trim() === "") {
+          insertAt--;
+        }
+      }
+    } else {
+      while (insertAt > 0 && lines[insertAt - 1].trim() === "") insertAt--;
+    }
+
+    lines.splice(insertAt, 0, newLine);
+    writeFileSync(absPath, lines.join(eol) + eol, "utf8");
+
+    const vaultRel = relative(this.vaultPath, absPath).replace(/\\/g, "/");
+    const parsed = parseTaskDefinition(newLine)!;
+    return this.toRecord({
+      trackerFolder: this.projectFolder,
+      prefix: this.prefix,
+      filePath: vaultRel,
+      line: insertAt,
+      ...parsed,
+    });
+  }
+
+  toggleIssue(rawId: string | number, checked?: boolean): IssueRecord {
+    const id = this.parseIdArg(rawId);
+    const def = this.scanProject().find((d) => d.id === id);
+    if (!def) throw new Error(`Issue ${this.prefix}#${id} not found.`);
+    if (!def.hasCheckbox) throw new Error(`Issue ${this.prefix}#${id} is not a checkbox item.`);
+
+    const absPath = resolve(this.vaultPath, def.filePath);
+    const content = readFileSync(absPath, "utf8");
+    const eol = content.includes("\r\n") ? "\r\n" : "\n";
+    const lines = content.split(/\r?\n/);
+
+    const shouldChange = checked === undefined || checked !== def.checked;
+    if (shouldChange) {
+      const toggled = toggleCheckboxOnLine(lines[def.line]);
+      if (!toggled) throw new Error(`Could not toggle checkbox on ${def.filePath}:${def.line + 1}.`);
+      lines[def.line] = toggled;
+      writeFileSync(absPath, lines.join(eol), "utf8");
+      def.checked = !def.checked;
+    }
+
+    return this.toRecord(def);
+  }
+
+  private allocateAndPersistNextId(): number {
+    const maxExisting = this.scanProject().reduce((m, d) => Math.max(m, d.id), 0);
+    const saved = this.readDataJson();
+    const tracker = saved?.trackers?.find(
+      (t) =>
+        t.prefix.trim().toLowerCase() === this.prefix.toLowerCase() ||
+        normalizeFolderPath(t.folder).toLowerCase() === this.projectFolder.toLowerCase()
+    );
+
+    const next = Math.max(tracker?.nextId ?? 1, maxExisting + 1, 1);
+    if (saved && tracker) {
+      tracker.nextId = next + 1;
+      writeFileSync(this.dataJsonPath, JSON.stringify(saved, null, 2), "utf8");
+    }
+    return next;
+  }
+}

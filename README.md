@@ -5,12 +5,41 @@ Per-folder issue IDs with monotonic minting, cross-folder linking, hover preview
 ## Features
 
 - **Per-Folder Trackers:** Configure tracked root folders in **Settings → Obsidian Issues**, each with its own prefix and monotonically increasing counter (auto-seeded from the highest existing `#ID` in that folder).
-- **Compact Bracket Tags:** Task items, bullet items, and headings with `[#1234]` or `[#1234m]` (case-insensitive priority: `C`, `H`, `M`, `L`) render as clean badges in **Live Preview** and **Reading View**.
-- **Auto-Mint on Type:** Inside a tracked folder, typing `[#c`, `[#h`, `[#m`, `[#l`, or `[#]` immediately mints the next issue ID (`[#1575m]` / `[#1575]`).
+- **Compact Bracket Tags:** Task items, bullet items, and headings with `[#1234]` or `[m#1234]` (case-insensitive priority: `C`, `H`, `M`, `L`) render as clean badges in **Live Preview** and **Reading View** without triggering Obsidian `#tags`.
+- **Auto-Mint on Type:** Inside a tracked folder, typing `[c#`, `[h#`, `[m#`, `[l#`, or `[#]` immediately mints the next issue ID (`[m#1575]` / `[#1575]`).
 - **Local & Cross-Folder Links & Cards:**
   - Inside a tracked folder: `#1104` renders as a clickable link with a hover preview; `!#1104` embeds an inline issue card.
   - Anywhere in the vault: `Prefix#1104` (link) and `!Prefix#1104` (card) resolve across folders (case-insensitive).
 - **Issues View:** Open via the checklist ribbon icon or **Open Issues view** command to browse, filter (`Open` / `Done` / `All`, priority, search), sort (`Newest #`, `Oldest #`, `Priority`, `By file`), and jump directly to issues.
+- **Obsidian URI Handler:** Clicking `obsidian://issue?vault=<Vault>&prefix=<Prefix>&id=<ID>` opens Obsidian straight to that issue.
+- **Per-Project MCP Server:** Run `mcp/server.ts` scoped to a single project folder so coding agents can list, read (with sub-bullets), create, and toggle issues only for that project, returning clickable `[Project#ID](obsidian://issue?...)` links.
+
+## Per-Project MCP Setup
+
+Add to your project's MCP config (e.g. `.gemini/mcp.json` or Antigravity project MCP settings), pointing `--vault` at your Obsidian vault and `--project` at the single tracked folder/prefix you want that workspace to access:
+
+```json
+{
+  "mcpServers": {
+    "obsidian-issues": {
+      "command": "bun",
+      "args": [
+        "C:\\Code\\obsidian\\obsidian-issues\\mcp\\server.ts",
+        "--vault",
+        "G:\\My Drive\\Obsidian\\Sherman",
+        "--project",
+        "Xurb"
+      ]
+    }
+  }
+}
+```
+
+Tools exposed (strictly isolated to `--project`):
+- `issues_list` — list/filter issues (`status`, `priority`, `search`, `file`, `sort`, `limit`)
+- `issues_get` — get full details + indented sub-bullets for an issue
+- `issues_create` — mint the next monotonic ID and append a new issue (optionally under a `section` heading)
+- `issues_toggle` — toggle or set `[ ]` / `[x]` on a checkbox issue
 
 ## Build & Test
 

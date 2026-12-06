@@ -87,6 +87,7 @@ declare module "obsidian" {
 
   export class Workspace {
     getActiveFile(): TFile | null;
+    getActiveViewOfType<T extends View>(type: new (...args: unknown[]) => T): T | null;
     getLeaf(newLeaf?: boolean | "tab" | "split" | "window"): WorkspaceLeaf;
     getLeavesOfType(viewType: string): WorkspaceLeaf[];
     getRightLeaf(split: boolean): WorkspaceLeaf | null;
@@ -120,6 +121,10 @@ declare module "obsidian" {
     addSettingTab(settingTab: PluginSettingTab): void;
     registerMarkdownPostProcessor(postProcessor: MarkdownPostProcessor, sortOrder?: number): MarkdownPostProcessor;
     registerEditorExtension(extension: unknown): void;
+    registerObsidianProtocolHandler(
+      action: string,
+      handler: (params: Record<string, string>) => unknown
+    ): void;
   }
 
   export class PluginSettingTab {
