@@ -39,7 +39,7 @@ Tools exposed (strictly isolated to `--project`):
 - `issues_list` — list/filter issues (`status`, `priority`, `search`, `file`, `sort`, `limit`)
 - `issues_get` — get full details + indented sub-bullets for an issue
 - `issues_create` — mint the next monotonic ID and append a new issue (optionally under a `section` heading)
-- `issues_toggle` — toggle or set `[ ]` / `[x]` on a checkbox issue
+- `issues_update` — update an issue's `title`, `priority` (`C`/`H`/`M`/`L` or `""` to clear), and/or `checked` state
 
 ## Build & Test
 

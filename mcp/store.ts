@@ -291,27 +291,60 @@ export class ProjectIssueStore {
     });
   }
 
-  toggleIssue(rawId: string | number, checked?: boolean): IssueRecord {
+  updateIssue(
+    rawId: string | number,
+    updates: { title?: string; priority?: string; checked?: boolean }
+  ): IssueRecord {
     const id = this.parseIdArg(rawId);
     const def = this.scanProject().find((d) => d.id === id);
     if (!def) throw new Error(`Issue ${this.prefix}#${id} not found.`);
-    if (!def.hasCheckbox) throw new Error(`Issue ${this.prefix}#${id} is not a checkbox item.`);
 
     const absPath = resolve(this.vaultPath, def.filePath);
     const content = readFileSync(absPath, "utf8");
     const eol = content.includes("\r\n") ? "\r\n" : "\n";
     const lines = content.split(/\r?\n/);
+    let line = lines[def.line];
 
-    const shouldChange = checked === undefined || checked !== def.checked;
-    if (shouldChange) {
-      const toggled = toggleCheckboxOnLine(lines[def.line]);
-      if (!toggled) throw new Error(`Could not toggle checkbox on ${def.filePath}:${def.line + 1}.`);
-      lines[def.line] = toggled;
-      writeFileSync(absPath, lines.join(eol), "utf8");
-      def.checked = !def.checked;
+    let prioCode = def.priority ? def.priority.toLowerCase() : "";
+    if (updates.priority !== undefined) {
+      prioCode = updates.priority.trim().toLowerCase();
+      if (prioCode && !expandPriorityCode(prioCode)) {
+        throw new Error(`Invalid priority "${updates.priority}". Use C, H, M, L, or "" to clear.`);
+      }
     }
 
-    return this.toRecord(def);
+    const newTag = `[${prioCode}#${def.id}]`;
+
+    if (updates.title !== undefined) {
+      const nextTitle = updates.title.trim();
+      if (!nextTitle) throw new Error("Issue title cannot be empty.");
+      line = `${line.slice(0, def.contentStart)}${nextTitle} ${newTag}`;
+    } else if (updates.priority !== undefined) {
+      line = `${line.slice(0, def.tagStart)}${newTag}${line.slice(def.tagEnd)}`;
+    }
+
+    if (updates.checked !== undefined) {
+      if (!def.hasCheckbox) throw new Error(`Issue ${this.prefix}#${id} is not a checkbox item.`);
+      if (updates.checked !== def.checked) {
+        const toggled = toggleCheckboxOnLine(line);
+        if (!toggled) throw new Error(`Could not update checkbox on ${def.filePath}:${def.line + 1}.`);
+        line = toggled;
+      }
+    }
+
+    if (line !== lines[def.line]) {
+      lines[def.line] = line;
+      writeFileSync(absPath, lines.join(eol), "utf8");
+    }
+
+    const parsed = parseTaskDefinition(line)!;
+    return this.toRecord({
+      trackerFolder: this.projectFolder,
+      prefix: this.prefix,
+      filePath: def.filePath,
+      line: def.line,
+      ...parsed,
+    });
   }
 
   private allocateAndPersistNextId(): number {

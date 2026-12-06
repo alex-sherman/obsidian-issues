@@ -105,15 +105,29 @@ describe("ProjectIssueStore (MCP)", () => {
     expect(data.trackers[0].nextId).toBe(1201);
   });
 
-  test("toggles checkbox issues in place", () => {
+  test("updates priority, title, and checkbox state in place", () => {
     const vault = makeTempVault();
     const store = new ProjectIssueStore({ vaultPath: vault, project: "Xurb", vaultName: "Sherman" });
 
-    const done = store.toggleIssue(1104, true);
-    expect(done.checked).toBe(true);
-    expect(readFileSync(join(vault, "Xurb", "Character.md"), "utf8")).toContain("- [x] Emotes [l#1104]");
+    // Edit priority + checked
+    const promoted = store.updateIssue(1104, { priority: "C", checked: true });
+    expect(promoted.priority).toBe("C");
+    expect(promoted.checked).toBe(true);
+    expect(readFileSync(join(vault, "Xurb", "Character.md"), "utf8")).toContain(
+      "- [x] Emotes [c#1104]"
+    );
 
-    const reopened = store.toggleIssue("Xurb#1104");
-    expect(reopened.checked).toBe(false);
+    // Edit title + clear priority + reopen
+    const renamed = store.updateIssue("Xurb#1104", {
+      title: "Player emotes",
+      priority: "",
+      checked: false,
+    });
+    expect(renamed.title).toBe("Player emotes");
+    expect(renamed.priority).toBeUndefined();
+    expect(renamed.checked).toBe(false);
+    expect(readFileSync(join(vault, "Xurb", "Character.md"), "utf8")).toContain(
+      "- [ ] Player emotes [#1104]"
+    );
   });
 });

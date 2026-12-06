@@ -69,14 +69,20 @@ const TOOLS = [
     },
   },
   {
-    name: "issues_toggle",
-    description: `Toggle or set the completion state ([ ] / [x]) of a checkbox issue in "${store.prefix}".`,
+    name: "issues_update",
+    description: `Update an issue's title, priority (C/H/M/L or "" to clear), and/or completion state ([ ] / [x]) in "${store.prefix}".`,
     inputSchema: {
       type: "object",
       required: ["id"],
       properties: {
         id: { type: "string", description: `Issue number or ref (e.g. "1104" or "${store.prefix}#1104").` },
-        checked: { type: "boolean", description: "Optional explicit state (true = done, false = open). Omit to toggle." },
+        title: { type: "string", description: "New issue title." },
+        priority: {
+          type: "string",
+          enum: ["C", "H", "M", "L", ""],
+          description: 'New priority ("C", "H", "M", "L", or "" to remove priority).',
+        },
+        checked: { type: "boolean", description: "Completion state for checkbox issues (true = done, false = open)." },
       },
     },
   },
@@ -113,11 +119,12 @@ function handleToolCall(name: string, args: Record<string, unknown>): unknown {
         section: args.section as string | undefined,
         checkbox: typeof args.checkbox === "boolean" ? args.checkbox : true,
       });
-    case "issues_toggle":
-      return store.toggleIssue(
-        args.id as string | number,
-        typeof args.checked === "boolean" ? args.checked : undefined
-      );
+    case "issues_update":
+      return store.updateIssue(args.id as string | number, {
+        title: typeof args.title === "string" ? args.title : undefined,
+        priority: typeof args.priority === "string" ? args.priority : undefined,
+        checked: typeof args.checked === "boolean" ? args.checked : undefined,
+      });
     default:
       throw new Error(`Unknown tool: ${name}`);
   }
