@@ -8,7 +8,7 @@ import {
   type IssueDefinition,
   type IssuesPluginSettings,
 } from "./parser";
-import { IssuePopoverManager, navigateToIssue } from "./popover";
+import { IssuePopoverManager, navigateToIssue, toggleIssueCheckbox } from "./popover";
 import { createReadingViewPostProcessor } from "./readingView";
 import { IssuesSettingTab } from "./settings";
 
@@ -26,6 +26,9 @@ export default class ObsidianIssuesPlugin extends Plugin {
     const onNavigate = (def: IssueDefinition, newLeaf: boolean) => {
       void navigateToIssue(this.app, def, newLeaf);
     };
+    const onToggle = (def: IssueDefinition) => {
+      void toggleIssueCheckbox(this.app, def);
+    };
 
     this.registerEditorExtension(
       createLivePreviewExtension(
@@ -34,6 +37,7 @@ export default class ObsidianIssuesPlugin extends Plugin {
         {
           saveSettings: () => this.saveSettings(),
           onNavigate,
+          onToggle,
         },
         this.popover
       )
@@ -44,6 +48,7 @@ export default class ObsidianIssuesPlugin extends Plugin {
         this.index,
         () => this.settings.trackers,
         onNavigate,
+        onToggle,
         this.popover
       )
     );

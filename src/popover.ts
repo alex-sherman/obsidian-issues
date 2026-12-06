@@ -1,5 +1,5 @@
 import { MarkdownView, Notice, TFile, type App } from "obsidian";
-import type { IssueDefinition } from "./parser";
+import { toggleCheckboxOnLine, type IssueDefinition } from "./parser";
 
 export function priorityClassName(priority: string): string {
   return `oi-priority-${priority.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "")}`;
@@ -26,6 +26,21 @@ export async function navigateToIssue(
   } else {
     await leaf.openFile(file, { active: true, eState: { line: def.line } });
   }
+}
+
+export async function toggleIssueCheckbox(app: App, def: IssueDefinition): Promise<void> {
+  const file = app.vault.getAbstractFileByPath(def.filePath);
+  if (!(file instanceof TFile)) return;
+
+  await app.vault.process(file, (content) => {
+    const eol = content.includes("\r\n") ? "\r\n" : "\n";
+    const lines = content.split(/\r?\n/);
+    const current = lines[def.line];
+    const toggled = current !== undefined ? toggleCheckboxOnLine(current) : null;
+    if (!toggled) return content;
+    lines[def.line] = toggled;
+    return lines.join(eol);
+  });
 }
 
 export function createDefinitionBadgeEl(id: number, priority?: string): HTMLElement {
@@ -83,7 +98,8 @@ export function createReferenceLinkEl(
 export function createIssueCardEl(
   label: string,
   def: IssueDefinition | null,
-  onNavigate: (def: IssueDefinition, newLeaf: boolean) => void
+  onNavigate: (def: IssueDefinition, newLeaf: boolean) => void,
+  onToggle?: (def: IssueDefinition) => void
 ): HTMLElement {
   const card = document.createElement("span");
   card.className = "oi-issue-card";
@@ -100,7 +116,22 @@ export function createIssueCardEl(
 
   const left = card.createSpan({ cls: "oi-issue-card-left" });
   const top = left.createSpan({ cls: "oi-issue-card-top" });
-  top.createSpan({ cls: "oi-issue-card-status", text: def.checked ? "✓" : "○" });
+  const statusEl = top.createSpan({
+    cls: `oi-issue-card-status${def.hasCheckbox && onToggle ? " is-toggleable" : ""}`,
+    text: def.checked ? "✓" : def.hasCheckbox ? "○" : "•",
+  });
+  if (def.hasCheckbox && onToggle) {
+    statusEl.setAttribute("aria-label", def.checked ? "Mark open" : "Mark done");
+    statusEl.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    statusEl.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      onToggle(def);
+    });
+  }
   top.createSpan({
     cls: "oi-issue-card-id",
     text: label.startsWith("!") ? label.slice(1) : label,

@@ -52,6 +52,7 @@ declare module "obsidian" {
     getAllLoadedFiles(): TAbstractFile[];
     getAbstractFileByPath(path: string): TAbstractFile | null;
     cachedRead(file: TFile): Promise<string>;
+    process(file: TFile, fn: (data: string) => string): Promise<string>;
     on(name: "create" | "modify" | "delete", callback: (file: TAbstractFile) => unknown): EventRef;
     on(name: "rename", callback: (file: TAbstractFile, oldPath: string) => unknown): EventRef;
   }

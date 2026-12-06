@@ -24,6 +24,7 @@ export interface IssueDefinition {
   line: number;
   title: string;
   checked: boolean;
+  hasCheckbox: boolean;
   contentStart: number;
   tagStart: number;
   tagEnd: number;
@@ -42,6 +43,7 @@ export interface ParsedTaskDefinition {
   id: number;
   priority?: string;
   checked: boolean;
+  hasCheckbox: boolean;
   title: string;
   contentStart: number;
   tagStart: number;
@@ -167,6 +169,7 @@ export function parseTaskDefinition(line: string): ParsedTaskDefinition | null {
       id,
       priority: expandPriorityCode(m[2]),
       checked: taskMatch ? taskMatch[2].toLowerCase() === "x" : false,
+      hasCheckbox: Boolean(taskMatch),
       title,
       contentStart: prefixLen,
       tagStart: start,
@@ -217,4 +220,9 @@ export function matchAutoMintTrigger(line: string, cursorCh: number): AutoMintMa
   const start = cursorCh - 3;
   const end = line[cursorCh] === "]" ? cursorCh + 1 : cursorCh;
   return overlapsAny(start, end, ignored) ? null : { start, end, priorityCode: m[1].toLowerCase() };
+}
+
+export function toggleCheckboxOnLine(line: string): string | null {
+  const m = /^(\s*(?:[-*+]|\d+\.)\s+\[)([ xX])(\]\s+.*)$/.exec(line);
+  return m ? `${m[1]}${m[2].toLowerCase() === "x" ? " " : "x"}${m[3]}` : null;
 }

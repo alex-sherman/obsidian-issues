@@ -187,6 +187,18 @@
   font-weight: 600;
 }
 
+.oi-issue-card-status.is-toggleable {
+  cursor: pointer;
+  padding: 0 2px;
+  margin-left: -2px;
+  border-radius: 3px;
+}
+
+.oi-issue-card-status.is-toggleable:hover {
+  color: var(--text-normal);
+  background-color: var(--background-modifier-border);
+}
+
 .oi-issue-card.is-checked .oi-issue-card-status {
   color: var(--color-green, #26df85);
 }

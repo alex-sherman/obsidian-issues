@@ -43,6 +43,7 @@ class IssueLinkWidget extends WidgetType {
     private embed: boolean,
     private def: IssueDefinition | null,
     private onNavigate: (def: IssueDefinition, newLeaf: boolean) => void,
+    private onToggle: (def: IssueDefinition) => void,
     private popover: IssuePopoverManager
   ) {
     super();
@@ -55,13 +56,14 @@ class IssueLinkWidget extends WidgetType {
       other.def?.filePath === this.def?.filePath &&
       other.def?.line === this.def?.line &&
       other.def?.checked === this.def?.checked &&
+      other.def?.hasCheckbox === this.def?.hasCheckbox &&
       other.def?.title === this.def?.title &&
       other.def?.priority === this.def?.priority
     );
   }
   toDOM(): HTMLElement {
     return this.embed
-      ? createIssueCardEl(this.label, this.def, this.onNavigate)
+      ? createIssueCardEl(this.label, this.def, this.onNavigate, this.onToggle)
       : createReferenceLinkEl(this.label, this.def, this.onNavigate, this.popover);
   }
   ignoreEvent(): boolean {
@@ -86,6 +88,7 @@ function getFencedLineNumbers(state: EditorState, maxLine: number): Set<number> 
 export interface LivePreviewCallbacks {
   saveSettings: () => Promise<void>;
   onNavigate: (def: IssueDefinition, newLeaf: boolean) => void;
+  onToggle: (def: IssueDefinition) => void;
 }
 
 export function createLivePreviewExtension(
@@ -97,9 +100,14 @@ export function createLivePreviewExtension(
   return ViewPlugin.fromClass(
     class {
       decorations: DecorationSet;
+      private unsubscribe: () => void;
 
       constructor(view: EditorView) {
         this.decorations = this.buildDecorations(view);
+        this.unsubscribe = index.onChange(() => {
+          this.decorations = this.buildDecorations(view);
+          view.dispatch({});
+        });
       }
 
       update(update: ViewUpdate): void {
@@ -110,6 +118,7 @@ export function createLivePreviewExtension(
       }
 
       destroy(): void {
+        this.unsubscribe();
         popover.hide();
       }
 
@@ -195,7 +204,14 @@ export function createLivePreviewExtension(
                 from: absFrom,
                 to: absTo,
                 deco: Decoration.replace({
-                  widget: new IssueLinkWidget(ref.raw, ref.embed, target, callbacks.onNavigate, popover),
+                  widget: new IssueLinkWidget(
+                    ref.raw,
+                    ref.embed,
+                    target,
+                    callbacks.onNavigate,
+                    callbacks.onToggle,
+                    popover
+                  ),
                 }),
               });
             }

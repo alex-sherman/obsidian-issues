@@ -45,6 +45,7 @@ export function createReadingViewPostProcessor(
   index: IssueIndex,
   getTrackers: () => TrackerConfig[],
   onNavigate: (def: IssueDefinition, newLeaf: boolean) => void,
+  onToggle: (def: IssueDefinition) => void,
   popover: IssuePopoverManager
 ): MarkdownPostProcessor {
   return (el, ctx) => {
@@ -90,7 +91,7 @@ export function createReadingViewPostProcessor(
         const target = index.resolve(ref.id, ctx.sourcePath, ref.prefix);
         frag.appendChild(
           ref.embed
-            ? createIssueCardEl(ref.raw, target, onNavigate)
+            ? createIssueCardEl(ref.raw, target, onNavigate, onToggle)
             : createReferenceLinkEl(ref.raw, target, onNavigate, popover)
         );
         cursor = ref.end;
