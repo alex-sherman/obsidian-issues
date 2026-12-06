@@ -1,5 +1,6 @@
 import type { TFile, Vault } from "obsidian";
 import {
+  extractSectionBody,
   findTrackerByPrefix,
   findTrackerForFile,
   getFencedLines,
@@ -110,7 +111,15 @@ export class IssueIndex {
       if (fenced.has(i)) continue;
       const parsed = parseTaskDefinition(lines[i]);
       if (parsed) {
-        entries.push({ trackerFolder: folder, prefix: tracker.prefix, filePath, line: i, ...parsed });
+        const body = extractSectionBody(lines, i, fenced);
+        entries.push({
+          trackerFolder: folder,
+          prefix: tracker.prefix,
+          filePath,
+          line: i,
+          ...parsed,
+          ...(body ? { body } : {}),
+        });
       }
     }
 

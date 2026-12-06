@@ -2,12 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { filterAndSortIssues, IssueIndex } from "../src/index";
 import {
   defaultPrefixForFolder,
+  extractSectionBody,
   findIssueReferences,
   findTrackerByPrefix,
   findTrackerForFile,
   matchAutoMintTrigger,
   parseTaskDefinition,
   setIssueCheckedOnLine,
+  setSectionCheckboxAtIndex,
   type TrackerConfig,
 } from "../src/parser";
 
@@ -67,6 +69,43 @@ describe("parseTaskDefinition", () => {
     expect(setIssueCheckedOnLine("## Big Feature [xh#42]")).toBe("## Big Feature [h#42]");
     expect(setIssueCheckedOnLine("Standalone note [#99]")).toBe("Standalone note [x#99]");
     expect(setIssueCheckedOnLine("Standalone note [x#99]")).toBe("Standalone note [#99]");
+  });
+
+  test("extracts section body under heading issues up to next equal/higher heading", () => {
+    const lines = [
+      "## Inventory Rework [h#200]",
+      "",
+      "High-level overview.",
+      "### Sub-details",
+      "- Drag and drop",
+      "```bash",
+      "# not a heading",
+      "```",
+      "## Next Section",
+      "Other stuff",
+    ];
+    expect(extractSectionBody(lines, 0)).toBe(
+      ["High-level overview.", "### Sub-details", "- Drag and drop", "```bash", "# not a heading", "```"].join(
+        "\n"
+      )
+    );
+    expect(extractSectionBody(lines, 4)).toBeUndefined();
+
+    // Toggling the 2nd checkbox inside a section (skipping fenced code)
+    const sectionLines = [
+      "## Feature [h#201]",
+      "- [ ] First",
+      "```md",
+      "- [ ] Fake inside code",
+      "```",
+      "  - [ ] Second",
+      "## Next",
+      "- [ ] Outside section",
+    ];
+    const toggled = setSectionCheckboxAtIndex(sectionLines, 0, 1, true);
+    expect(toggled?.[5]).toBe("  - [x] Second");
+    expect(toggled?.[3]).toBe("- [ ] Fake inside code");
+    expect(setSectionCheckboxAtIndex(sectionLines, 0, 2, true)).toBeNull();
   });
 
   test("ignores non-bracket formats, unknown priority letters, markdown links, and inline code", () => {

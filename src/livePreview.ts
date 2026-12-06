@@ -56,7 +56,8 @@ class IssueLinkWidget extends WidgetType {
       other.def?.checked === this.def?.checked &&
       other.def?.hasCheckbox === this.def?.hasCheckbox &&
       other.def?.title === this.def?.title &&
-      other.def?.priority === this.def?.priority
+      other.def?.priority === this.def?.priority &&
+      other.def?.body === this.def?.body
     );
   }
   toDOM(): HTMLElement {

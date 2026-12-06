@@ -1,5 +1,6 @@
-import { MarkdownView, Notice, TFile, type App } from "obsidian";
-import { setIssueCheckedOnLine, type IssueDefinition } from "./parser";
+import { MarkdownRenderer, MarkdownView, Notice, TFile, type App } from "obsidian";
+import type ObsidianIssuesPlugin from "./main";
+import { setIssueCheckedOnLine, setSectionCheckboxAtIndex, type IssueDefinition } from "./parser";
 
 const prioClass = (priority: string) => `oi-priority-${priority.toLowerCase()}`;
 
@@ -18,6 +19,20 @@ function attachNavHandlers(el: HTMLElement, onOpen: (newLeaf: boolean) => void):
   });
 }
 
+async function editFileLines(
+  app: App,
+  filePath: string,
+  transform: (lines: string[]) => string[] | null
+): Promise<void> {
+  const file = app.vault.getAbstractFileByPath(filePath);
+  if (!(file instanceof TFile)) return;
+  await app.vault.process(file, (content) => {
+    const eol = content.includes("\r\n") ? "\r\n" : "\n";
+    const updated = transform(content.split(/\r?\n/));
+    return updated ? updated.join(eol) : content;
+  });
+}
+
 export async function navigateToIssue(
   app: App,
   def: IssueDefinition,
@@ -29,21 +44,15 @@ export async function navigateToIssue(
     return;
   }
 
-  const activeView = app.workspace.getActiveViewOfType(MarkdownView);
-  const inPreview = activeView?.getMode() === "preview";
+  const inPreview = app.workspace.getActiveViewOfType(MarkdownView)?.getMode() === "preview";
   const leaf = app.workspace.getLeaf(openInNewLeaf ? "tab" : false);
 
   if (inPreview) {
-    await leaf.openFile(file, {
-      active: true,
-      state: { mode: "preview" },
-      eState: { line: def.line },
-    });
+    await leaf.openFile(file, { active: true, state: { mode: "preview" }, eState: { line: def.line } });
     return;
   }
 
   await leaf.openFile(file, { active: true });
-
   if (leaf.view instanceof MarkdownView && leaf.view.getMode() === "source") {
     const pos = { line: def.line, ch: def.contentStart };
     leaf.view.editor.setCursor(pos);
@@ -51,20 +60,6 @@ export async function navigateToIssue(
   } else {
     await leaf.openFile(file, { active: true, eState: { line: def.line } });
   }
-}
-
-export async function toggleIssueCheckbox(app: App, def: IssueDefinition): Promise<void> {
-  const file = app.vault.getAbstractFileByPath(def.filePath);
-  if (!(file instanceof TFile)) return;
-
-  await app.vault.process(file, (content) => {
-    const eol = content.includes("\r\n") ? "\r\n" : "\n";
-    const lines = content.split(/\r?\n/);
-    const toggled = lines[def.line] !== undefined ? setIssueCheckedOnLine(lines[def.line]) : null;
-    if (!toggled) return content;
-    lines[def.line] = toggled;
-    return lines.join(eol);
-  });
 }
 
 export function createDefinitionBadgeEl(id: number, priority?: string, checked = false): HTMLElement {
@@ -79,8 +74,7 @@ export function createDefinitionBadgeEl(id: number, priority?: string, checked =
 export function createReferenceLinkEl(
   label: string,
   def: IssueDefinition | null,
-  onNavigate: (def: IssueDefinition, newLeaf: boolean) => void,
-  popover: IssuePopoverManager
+  plugin: ObsidianIssuesPlugin
 ): HTMLElement {
   const link = document.createElement("a");
   link.className = "oi-issue-link";
@@ -93,22 +87,19 @@ export function createReferenceLinkEl(
   }
 
   if (def.checked) link.classList.add("is-checked");
-
-  link.addEventListener("mouseenter", () => popover.show(link, def));
-  link.addEventListener("mouseleave", () => popover.hide());
+  link.addEventListener("mouseenter", () => plugin.popover.show(link, def));
+  link.addEventListener("mouseleave", () => plugin.popover.hide());
   attachNavHandlers(link, (newLeaf) => {
-    popover.hide();
-    onNavigate(def, newLeaf);
+    plugin.popover.hide();
+    void navigateToIssue(plugin.app, def, newLeaf);
   });
-
   return link;
 }
 
 export function createIssueCardEl(
   label: string,
   def: IssueDefinition | null,
-  onNavigate: (def: IssueDefinition, newLeaf: boolean) => void,
-  onToggle?: (def: IssueDefinition) => void
+  plugin?: ObsidianIssuesPlugin
 ): HTMLElement {
   const card = document.createElement("span");
   card.className = "oi-issue-card";
@@ -123,21 +114,16 @@ export function createIssueCardEl(
   if (def.checked) card.classList.add("is-checked");
   if (def.priority) card.classList.add(prioClass(def.priority));
 
-  const left = card.createSpan({ cls: "oi-issue-card-left" });
+  const main = card.createSpan({ cls: "oi-issue-card-main" });
+  const left = main.createSpan({ cls: "oi-issue-card-left" });
   const top = left.createSpan({ cls: "oi-issue-card-top" });
-  const canToggle = Boolean(onToggle);
   const statusEl = top.createSpan({
-    cls: `oi-issue-card-status${canToggle ? " is-toggleable" : ""}`,
+    cls: `oi-issue-card-status${plugin ? " is-toggleable" : ""}`,
     text: def.checked ? "✓" : "○",
   });
 
-  if (canToggle && onToggle) {
+  if (plugin) {
     let checked = def.checked;
-    const syncStatus = () => {
-      card.classList.toggle("is-checked", checked);
-      statusEl.textContent = checked ? "✓" : "○";
-      statusEl.setAttribute("aria-label", checked ? "Mark open" : "Mark done");
-    };
     statusEl.setAttribute("aria-label", checked ? "Mark open" : "Mark done");
     statusEl.addEventListener("mousedown", (e) => {
       e.preventDefault();
@@ -147,15 +133,19 @@ export function createIssueCardEl(
       e.preventDefault();
       e.stopPropagation();
       checked = !checked;
-      syncStatus();
-      onToggle(def);
+      card.classList.toggle("is-checked", checked);
+      statusEl.textContent = checked ? "✓" : "○";
+      statusEl.setAttribute("aria-label", checked ? "Mark open" : "Mark done");
+      void editFileLines(plugin.app, def.filePath, (lines) => {
+        const toggled = lines[def.line] !== undefined ? setIssueCheckedOnLine(lines[def.line]) : null;
+        if (!toggled) return null;
+        lines[def.line] = toggled;
+        return lines;
+      });
     });
   }
 
-  top.createSpan({
-    cls: "oi-issue-card-id",
-    text: label.startsWith("!") ? label.slice(1) : label,
-  });
+  top.createSpan({ cls: "oi-issue-card-id", text: label.startsWith("!") ? label.slice(1) : label });
   if (def.priority) {
     top.createSpan({ cls: `oi-issue-priority ${prioClass(def.priority)}`, text: def.priority });
   }
@@ -164,9 +154,54 @@ export function createIssueCardEl(
   left.createSpan({ cls: "oi-issue-card-meta", text: fileName, attr: { title: def.filePath } });
 
   const titleText = def.title || "(untitled issue)";
-  card.createSpan({ cls: "oi-issue-card-title", text: titleText, attr: { title: titleText } });
+  main.createSpan({ cls: "oi-issue-card-title", text: titleText, attr: { title: titleText } });
 
-  attachNavHandlers(card, (newLeaf) => onNavigate(def, newLeaf));
+  if (def.body && plugin) {
+    const expandKey = `${def.trackerFolder}#${def.id}`;
+    const expandBtn = main.createSpan({
+      cls: "oi-issue-card-expand",
+      text: "▸",
+      attr: { "aria-label": "Expand section contents" },
+    });
+    const bodyEl = card.createDiv({ cls: "oi-issue-card-body" });
+    let rendered = false;
+
+    const setExpanded = (open: boolean) => {
+      card.classList.toggle("is-expanded", open);
+      expandBtn.textContent = open ? "▾" : "▸";
+      if (open) plugin.expandedCards.add(expandKey);
+      else plugin.expandedCards.delete(expandKey);
+      if (open && !rendered) {
+        rendered = true;
+        void MarkdownRenderer.render(plugin.app, def.body!, bodyEl, def.filePath, plugin).then(() => {
+          bodyEl.querySelectorAll<HTMLInputElement>("input.task-list-item-checkbox").forEach((cb, idx) => {
+            cb.addEventListener("change", () => {
+              cb.closest("li.task-list-item")?.toggleClass("is-checked", cb.checked);
+              void editFileLines(plugin.app, def.filePath, (lines) =>
+                setSectionCheckboxAtIndex(lines, def.line, idx, cb.checked)
+              );
+            });
+          });
+        });
+      }
+    };
+
+    if (plugin.expandedCards.has(expandKey)) setExpanded(true);
+
+    bodyEl.addEventListener("mousedown", (e) => e.stopPropagation());
+    bodyEl.addEventListener("click", (e) => e.stopPropagation());
+    expandBtn.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    expandBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setExpanded(!plugin.expandedCards.has(expandKey));
+    });
+  }
+
+  if (plugin) attachNavHandlers(card, (newLeaf) => void navigateToIssue(plugin.app, def, newLeaf));
   return card;
 }
 
@@ -175,7 +210,7 @@ export class IssuePopoverManager {
 
   show(anchor: HTMLElement, def: IssueDefinition): void {
     this.hide();
-    const card = createIssueCardEl(`#${def.id}`, def, () => {});
+    const card = createIssueCardEl(`#${def.id}`, def);
     card.classList.add("oi-popover");
     document.body.appendChild(card);
     this.el = card;

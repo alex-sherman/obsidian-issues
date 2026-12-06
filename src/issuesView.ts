@@ -241,9 +241,7 @@ export class IssuesView extends ItemView {
       }
 
       const label = showPrefix ? `${issue.prefix}#${issue.id}` : `#${issue.id}`;
-      this.listEl.appendChild(
-        createIssueCardEl(label, issue, this.plugin.openIssue, this.plugin.toggleIssue)
-      );
+      this.listEl.appendChild(createIssueCardEl(label, issue, this.plugin));
     }
   }
 }

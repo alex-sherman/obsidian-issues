@@ -28,6 +28,8 @@ export interface IssueDefinition {
   contentStart: number;
   tagStart: number;
   tagEnd: number;
+  /** Markdown body underneath a section header issue, if any */
+  body?: string;
 }
 
 export interface IssueReferenceMatch {
@@ -121,6 +123,33 @@ export function getFencedLines(lines: readonly string[]): Set<number> {
     }
   }
   return fenced;
+}
+
+function getSectionEnd(
+  lines: readonly string[],
+  headingLine: number,
+  fenced: ReadonlySet<number>
+): number | null {
+  const hm = /^\s*(#{1,6})\s+/.exec(lines[headingLine] ?? "");
+  if (!hm) return null;
+  const level = hm[1].length;
+  for (let i = headingLine + 1; i < lines.length; i++) {
+    if (!fenced.has(i)) {
+      const nextH = /^\s*(#{1,6})\s+/.exec(lines[i]);
+      if (nextH && nextH[1].length <= level) return i;
+    }
+  }
+  return lines.length;
+}
+
+export function extractSectionBody(
+  lines: readonly string[],
+  lineIdx: number,
+  fenced: ReadonlySet<number> = getFencedLines(lines)
+): string | undefined {
+  const end = getSectionEnd(lines, lineIdx, fenced);
+  if (end === null) return undefined;
+  return lines.slice(lineIdx + 1, end).join("\n").trim() || undefined;
 }
 
 function getIgnoredSpans(line: string): Array<{ start: number; end: number }> {
@@ -257,4 +286,27 @@ export function setIssueCheckedOnLine(line: string, checked?: boolean): string |
   const prio = def.priority ? def.priority.toLowerCase() : "";
   const nextTag = `[${nextChecked ? "x" : ""}${prio}#${def.id}]`;
   return `${line.slice(0, def.tagStart)}${nextTag}${line.slice(def.tagEnd)}`;
+}
+
+export function setSectionCheckboxAtIndex(
+  lines: readonly string[],
+  headingLine: number,
+  targetIndex: number,
+  checked: boolean
+): string[] | null {
+  const fenced = getFencedLines(lines);
+  const end = getSectionEnd(lines, headingLine, fenced);
+  if (end === null) return null;
+
+  for (let i = headingLine + 1, seen = 0; i < end; i++) {
+    if (fenced.has(i)) continue;
+    const m = /^(\s*(?:[-*+]|\d+\.)\s+\[)([ xX])(\]\s+.*)$/.exec(lines[i]);
+    if (!m) continue;
+    if (seen++ === targetIndex) {
+      const updated = [...lines];
+      updated[i] = `${m[1]}${checked ? "x" : " "}${m[3]}`;
+      return updated;
+    }
+  }
+  return null;
 }

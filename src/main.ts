@@ -13,7 +13,6 @@ import {
   createReferenceLinkEl,
   IssuePopoverManager,
   navigateToIssue,
-  toggleIssueCheckbox,
 } from "./popover";
 import { createReadingViewPostProcessor } from "./readingView";
 import { IssuesSettingTab } from "./settings";
@@ -22,6 +21,7 @@ export default class ObsidianIssuesPlugin extends Plugin {
   settings: IssuesPluginSettings = { ...DEFAULT_SETTINGS };
   index!: IssueIndex;
   popover!: IssuePopoverManager;
+  expandedCards = new Set<string>();
 
   async onload(): Promise<void> {
     await this.loadSettings();
@@ -75,18 +75,8 @@ export default class ObsidianIssuesPlugin extends Plugin {
     this.popover?.hide();
   }
 
-  openIssue = (def: IssueDefinition, newLeaf: boolean): void => {
-    void navigateToIssue(this.app, def, newLeaf);
-  };
-
-  toggleIssue = (def: IssueDefinition): void => {
-    void toggleIssueCheckbox(this.app, def);
-  };
-
   renderReferenceEl(label: string, embed: boolean, def: IssueDefinition | null): HTMLElement {
-    return embed
-      ? createIssueCardEl(label, def, this.openIssue, this.toggleIssue)
-      : createReferenceLinkEl(label, def, this.openIssue, this.popover);
+    return embed ? createIssueCardEl(label, def, this) : createReferenceLinkEl(label, def, this);
   }
 
   private async handleIssueUri(params: Record<string, string>): Promise<void> {
@@ -117,7 +107,7 @@ export default class ObsidianIssuesPlugin extends Plugin {
       return;
     }
 
-    this.openIssue(def, false);
+    void navigateToIssue(this.app, def, false);
   }
 
   async activateIssuesView(): Promise<void> {

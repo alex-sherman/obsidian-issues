@@ -177,6 +177,16 @@ declare module "obsidian" {
     constructor(message: string, timeout?: number);
   }
 
+  export class MarkdownRenderer {
+    static render(
+      app: App,
+      markdown: string,
+      el: HTMLElement,
+      sourcePath: string,
+      component: Component
+    ): Promise<void>;
+  }
+
   export const editorInfoField: { id?: unknown };
   export const editorLivePreviewField: { id?: unknown };
 }

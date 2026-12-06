@@ -4,6 +4,7 @@ import { filterAndSortIssues, type SortMode, type StatusFilter } from "../src/in
 import {
   defaultPrefixForFolder,
   expandPriorityCode,
+  extractSectionBody,
   getFencedLines,
   normalizeFolderPath,
   parseTaskDefinition,
@@ -217,6 +218,11 @@ export class ProjectIssueStore {
 
     const absPath = resolve(this.vaultPath, def.filePath);
     const lines = readFileSync(absPath, "utf8").split(/\r?\n/);
+    const sectionBody = extractSectionBody(lines, def.line);
+    if (sectionBody) {
+      return { ...this.toRecord(def), details: sectionBody.split("\n") };
+    }
+
     const baseIndent = (lines[def.line] ?? "").match(/^(\s*)/)?.[1].length ?? 0;
     const details: string[] = [];
 
