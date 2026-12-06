@@ -121,7 +121,8 @@ export function createIssueCardEl(
     text: def.checked ? "✓" : def.hasCheckbox ? "○" : "•",
   });
   if (def.hasCheckbox && onToggle) {
-    statusEl.setAttribute("aria-label", def.checked ? "Mark open" : "Mark done");
+    let isChecked = def.checked;
+    statusEl.setAttribute("aria-label", isChecked ? "Mark open" : "Mark done");
     statusEl.addEventListener("mousedown", (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -129,6 +130,10 @@ export function createIssueCardEl(
     statusEl.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
+      isChecked = !isChecked;
+      card.classList.toggle("is-checked", isChecked);
+      statusEl.textContent = isChecked ? "✓" : "○";
+      statusEl.setAttribute("aria-label", isChecked ? "Mark open" : "Mark done");
       onToggle(def);
     });
   }

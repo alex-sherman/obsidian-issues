@@ -84,10 +84,27 @@ export function createReadingViewPostProcessor(
       );
       if (refs.length === 0) continue;
 
+      const hasEmbed = refs.some((r) => r.embed);
+      const appendText = (chunk: string) => {
+        if (!hasEmbed || !chunk.includes("\n")) {
+          frag.appendChild(document.createTextNode(chunk));
+          return;
+        }
+        const parts = chunk.split(/\r?\n/);
+        parts.forEach((part, idx) => {
+          if (part) frag.appendChild(document.createTextNode(part));
+          if (idx < parts.length - 1) {
+            const br = document.createElement("span");
+            br.className = "oi-card-break";
+            frag.appendChild(br);
+          }
+        });
+      };
+
       const frag = document.createDocumentFragment();
       let cursor = 0;
       for (const ref of refs) {
-        if (ref.start > cursor) frag.appendChild(document.createTextNode(text.slice(cursor, ref.start)));
+        if (ref.start > cursor) appendText(text.slice(cursor, ref.start));
         const target = index.resolve(ref.id, ctx.sourcePath, ref.prefix);
         frag.appendChild(
           ref.embed
@@ -96,7 +113,7 @@ export function createReadingViewPostProcessor(
         );
         cursor = ref.end;
       }
-      if (cursor < text.length) frag.appendChild(document.createTextNode(text.slice(cursor)));
+      if (cursor < text.length) appendText(text.slice(cursor));
       node.parentNode?.replaceChild(frag, node);
     }
   };
