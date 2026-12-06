@@ -7,7 +7,7 @@ import {
   getFencedLines,
   normalizeFolderPath,
   parseTaskDefinition,
-  toggleCheckboxOnLine,
+  setIssueCheckedOnLine,
   type IssueDefinition,
   type IssuesPluginSettings,
   type TrackerConfig,
@@ -313,7 +313,8 @@ export class ProjectIssueStore {
       }
     }
 
-    const newTag = `[${prioCode}#${def.id}]`;
+    const tagChecked = !def.hasCheckbox && def.checked;
+    const newTag = `[${tagChecked ? "x" : ""}${prioCode}#${def.id}]`;
 
     if (updates.title !== undefined) {
       const nextTitle = updates.title.trim();
@@ -324,12 +325,9 @@ export class ProjectIssueStore {
     }
 
     if (updates.checked !== undefined) {
-      if (!def.hasCheckbox) throw new Error(`Issue ${this.prefix}#${id} is not a checkbox item.`);
-      if (updates.checked !== def.checked) {
-        const toggled = toggleCheckboxOnLine(line);
-        if (!toggled) throw new Error(`Could not update checkbox on ${def.filePath}:${def.line + 1}.`);
-        line = toggled;
-      }
+      const updated = setIssueCheckedOnLine(line, updates.checked);
+      if (!updated) throw new Error(`Could not update checked state on ${def.filePath}:${def.line + 1}.`);
+      line = updated;
     }
 
     if (line !== lines[def.line]) {

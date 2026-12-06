@@ -1,5 +1,5 @@
 import { MarkdownView, Notice, TFile, type App } from "obsidian";
-import { toggleCheckboxOnLine, type IssueDefinition } from "./parser";
+import { setIssueCheckedOnLine, type IssueDefinition } from "./parser";
 
 const prioClass = (priority: string) => `oi-priority-${priority.toLowerCase()}`;
 
@@ -60,16 +60,17 @@ export async function toggleIssueCheckbox(app: App, def: IssueDefinition): Promi
   await app.vault.process(file, (content) => {
     const eol = content.includes("\r\n") ? "\r\n" : "\n";
     const lines = content.split(/\r?\n/);
-    const toggled = lines[def.line] !== undefined ? toggleCheckboxOnLine(lines[def.line]) : null;
+    const toggled = lines[def.line] !== undefined ? setIssueCheckedOnLine(lines[def.line]) : null;
     if (!toggled) return content;
     lines[def.line] = toggled;
     return lines.join(eol);
   });
 }
 
-export function createDefinitionBadgeEl(id: number, priority?: string): HTMLElement {
+export function createDefinitionBadgeEl(id: number, priority?: string, checked = false): HTMLElement {
   const badge = document.createElement("span");
-  badge.className = "oi-issue-def";
+  badge.className = `oi-issue-def${checked ? " is-checked" : ""}`;
+  if (checked) badge.createSpan({ cls: "oi-issue-def-check", text: "✓" });
   badge.createSpan({ cls: "oi-issue-card-id", text: `#${id}` });
   if (priority) badge.createSpan({ cls: `oi-issue-priority ${prioClass(priority)}`, text: priority });
   return badge;
@@ -124,10 +125,10 @@ export function createIssueCardEl(
 
   const left = card.createSpan({ cls: "oi-issue-card-left" });
   const top = left.createSpan({ cls: "oi-issue-card-top" });
-  const canToggle = def.hasCheckbox && Boolean(onToggle);
+  const canToggle = Boolean(onToggle);
   const statusEl = top.createSpan({
     cls: `oi-issue-card-status${canToggle ? " is-toggleable" : ""}`,
-    text: def.checked ? "✓" : def.hasCheckbox ? "○" : "•",
+    text: def.checked ? "✓" : "○",
   });
 
   if (canToggle && onToggle) {

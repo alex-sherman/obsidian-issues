@@ -59,7 +59,7 @@ export interface AutoMintMatch {
 const TASK_LINE_RE = /^(\s*(?:[-*+]|\d+\.)\s+\[([ xX])\]\s+)(.*)$/;
 const BULLET_LINE_RE = /^(\s*(?:[-*+]|\d+\.)\s+)(.*)$/;
 const HEADING_LINE_RE = /^(\s*#{1,6}\s+)(.*)$/;
-const BRACKET_TAG_RE = /\[([chml])?#(\d+)\](?!\()/gi;
+const BRACKET_TAG_RE = /\[(x)?([chml])?(x)?#(\d+)\](?!\()/gi;
 const ISSUE_REF_RE = /(?:^|[^\w/#&!])(!)?(?:([A-Za-z][A-Za-z0-9_-]*)#(\d+)|#(\d+))(?![\w#])/g;
 const IGNORED_SPAN_RE = /`+[^`]*`+|\[[^\]]*\]\([^)\s]+\)|https?:\/\/\S+/g;
 const FENCE_RE = /^\s*(`{3,}|~{3,})/;
@@ -144,9 +144,7 @@ function overlapsAny(
 export function parseTaskDefinition(line: string): ParsedTaskDefinition | null {
   const taskMatch = TASK_LINE_RE.exec(line);
   const match = taskMatch || BULLET_LINE_RE.exec(line) || HEADING_LINE_RE.exec(line);
-  if (!match) return null;
-
-  const prefixLen = match[1].length;
+  const prefixLen = match ? match[1].length : 0;
   const ignored = getIgnoredSpans(line);
 
   BRACKET_TAG_RE.lastIndex = prefixLen;
@@ -156,7 +154,7 @@ export function parseTaskDefinition(line: string): ParsedTaskDefinition | null {
     const end = start + m[0].length;
     if (overlapsAny(start, end, ignored)) continue;
 
-    const id = Number.parseInt(m[2], 10);
+    const id = Number.parseInt(m[4], 10);
     if (!Number.isFinite(id)) continue;
 
     const title = (line.slice(prefixLen, start) + " " + line.slice(end))
@@ -165,10 +163,13 @@ export function parseTaskDefinition(line: string): ParsedTaskDefinition | null {
       .replace(/__(.*?)__/g, "$1")
       .trim();
 
+    const tagChecked = Boolean(m[1] || m[3]);
+    const boxChecked = taskMatch ? taskMatch[2].toLowerCase() === "x" : false;
+
     return {
       id,
-      priority: expandPriorityCode(m[1]),
-      checked: taskMatch ? taskMatch[2].toLowerCase() === "x" : false,
+      priority: expandPriorityCode(m[2]),
+      checked: boxChecked || tagChecked,
       hasCheckbox: Boolean(taskMatch),
       title,
       contentStart: prefixLen,
@@ -225,4 +226,35 @@ export function matchAutoMintTrigger(line: string, cursorCh: number): AutoMintMa
 export function toggleCheckboxOnLine(line: string): string | null {
   const m = /^(\s*(?:[-*+]|\d+\.)\s+\[)([ xX])(\]\s+.*)$/.exec(line);
   return m ? `${m[1]}${m[2].toLowerCase() === "x" ? " " : "x"}${m[3]}` : null;
+}
+
+/**
+ * Toggles (or sets) the checked state on any issue line:
+ * - On `- [ ]` / `- [x]` lines: toggles the Markdown checkbox (and clears any redundant `x` in the tag).
+ * - On non-checkbox lines (headings, bullets, paragraphs): toggles `x` inside `[m#123]` <-> `[xm#123]`.
+ */
+export function setIssueCheckedOnLine(line: string, checked?: boolean): string | null {
+  const def = parseTaskDefinition(line);
+  if (!def) return null;
+  const nextChecked = checked ?? !def.checked;
+
+  if (def.hasCheckbox) {
+    let updated = line;
+    const m = /^(\s*(?:[-*+]|\d+\.)\s+\[)([ xX])(\]\s+.*)$/.exec(updated);
+    if (!m) return null;
+    updated = `${m[1]}${nextChecked ? "x" : " "}${m[3]}`;
+    // If unchecking a checkbox whose tag also had an `x`, clear `x` from the tag
+    if (!nextChecked) {
+      const updatedDef = parseTaskDefinition(updated);
+      if (updatedDef) {
+        const cleanTag = `[${updatedDef.priority ? updatedDef.priority.toLowerCase() : ""}#${updatedDef.id}]`;
+        updated = `${updated.slice(0, updatedDef.tagStart)}${cleanTag}${updated.slice(updatedDef.tagEnd)}`;
+      }
+    }
+    return updated;
+  }
+
+  const prio = def.priority ? def.priority.toLowerCase() : "";
+  const nextTag = `[${nextChecked ? "x" : ""}${prio}#${def.id}]`;
+  return `${line.slice(0, def.tagStart)}${nextTag}${line.slice(def.tagEnd)}`;
 }

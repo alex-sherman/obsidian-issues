@@ -22,6 +22,15 @@
   opacity: 0.85;
 }
 
+.oi-issue-def.is-checked {
+  opacity: 0.7;
+}
+
+.oi-issue-def-check {
+  color: var(--color-green, #26df85);
+  font-weight: 700;
+}
+
 .oi-issue-priority {
   font-weight: 600;
   text-transform: uppercase;

@@ -16,15 +16,21 @@ import { createDefinitionBadgeEl } from "./popover";
 class IssueDefWidget extends WidgetType {
   constructor(
     private id: number,
-    private priority?: string
+    private priority?: string,
+    private checked = false
   ) {
     super();
   }
   eq(other: WidgetType): boolean {
-    return other instanceof IssueDefWidget && other.id === this.id && other.priority === this.priority;
+    return (
+      other instanceof IssueDefWidget &&
+      other.id === this.id &&
+      other.priority === this.priority &&
+      other.checked === this.checked
+    );
   }
   toDOM(): HTMLElement {
-    return createDefinitionBadgeEl(this.id, this.priority);
+    return createDefinitionBadgeEl(this.id, this.priority, this.checked);
   }
   ignoreEvent(): boolean {
     return false;
@@ -153,7 +159,9 @@ export function createLivePreviewExtension(plugin: ObsidianIssuesPlugin): unknow
               pending.push({
                 from: line.from + def.tagStart,
                 to: line.from + def.tagEnd,
-                deco: Decoration.replace({ widget: new IssueDefWidget(def.id, def.priority) }),
+                deco: Decoration.replace({
+                  widget: new IssueDefWidget(def.id, def.priority, def.checked),
+                }),
               });
             }
 

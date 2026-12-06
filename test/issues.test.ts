@@ -7,6 +7,7 @@ import {
   findTrackerForFile,
   matchAutoMintTrigger,
   parseTaskDefinition,
+  setIssueCheckedOnLine,
   type TrackerConfig,
 } from "../src/parser";
 
@@ -35,15 +36,46 @@ describe("parseTaskDefinition", () => {
     const d5 = parseTaskDefinition("### Major refactor [c#42]");
     expect(d5?.id).toBe(42);
     expect(d5?.priority).toBe("C");
+    expect(d5?.checked).toBe(false);
+
+    const d6 = parseTaskDefinition("Plain paragraph issue [l#77]");
+    expect(d6?.id).toBe(77);
+    expect(d6?.priority).toBe("L");
+    expect(d6?.title).toBe("Plain paragraph issue");
+    expect(d6?.contentStart).toBe(0);
+
+    const d7 = parseTaskDefinition("## Inventory rework [xh#88]");
+    expect(d7?.id).toBe(88);
+    expect(d7?.priority).toBe("H");
+    expect(d7?.checked).toBe(true);
+
+    const d8 = parseTaskDefinition("## Done without priority [x#89]");
+    expect(d8?.id).toBe(89);
+    expect(d8?.priority).toBeUndefined();
+    expect(d8?.checked).toBe(true);
+
+    const d9 = parseTaskDefinition("## Also accepts [mx#90]");
+    expect(d9?.id).toBe(90);
+    expect(d9?.priority).toBe("M");
+    expect(d9?.checked).toBe(true);
   });
 
-  test("ignores non-bracket formats, unknown priority letters, markdown links, inline code, and plain prose", () => {
+  test("toggles checked state on both checkboxes and non-checkbox tags", () => {
+    expect(setIssueCheckedOnLine("- [ ] Emotes [l#1316]")).toBe("- [x] Emotes [l#1316]");
+    expect(setIssueCheckedOnLine("- [x] Emotes [l#1316]")).toBe("- [ ] Emotes [l#1316]");
+    expect(setIssueCheckedOnLine("## Big Feature [h#42]")).toBe("## Big Feature [xh#42]");
+    expect(setIssueCheckedOnLine("## Big Feature [xh#42]")).toBe("## Big Feature [h#42]");
+    expect(setIssueCheckedOnLine("Standalone note [#99]")).toBe("Standalone note [x#99]");
+    expect(setIssueCheckedOnLine("Standalone note [x#99]")).toBe("Standalone note [#99]");
+  });
+
+  test("ignores non-bracket formats, unknown priority letters, markdown links, and inline code", () => {
     expect(parseTaskDefinition("- [ ] Old style *(Med, #1104)*")).toBeNull();
     expect(parseTaskDefinition("- [ ] Bare reference #1104")).toBeNull();
-    expect(parseTaskDefinition("- [ ] Unknown priority [x#1104]")).toBeNull();
+    expect(parseTaskDefinition("- [ ] Unknown priority [x#1104]")).not.toBeNull();
+    expect(parseTaskDefinition("- [ ] Unknown priority [z#1104]")).toBeNull();
     expect(parseTaskDefinition("- [ ] See [#1234](https://example.com)")).toBeNull();
     expect(parseTaskDefinition("- [ ] Document `[m#1104]` format")).toBeNull();
-    expect(parseTaskDefinition("Plain prose mentioning [m#1104]")).toBeNull();
   });
 });
 
