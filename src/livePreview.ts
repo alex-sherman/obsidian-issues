@@ -1,7 +1,7 @@
 import { RangeSetBuilder, type DecorationSet, type EditorState } from "@codemirror/state";
 import { Decoration, ViewPlugin, WidgetType, type EditorView, type ViewUpdate } from "@codemirror/view";
 import { editorInfoField, editorLivePreviewField } from "obsidian";
-import type { IssueIndex } from "./index";
+import type ObsidianIssuesPlugin from "./main";
 import {
   findIssueReferences,
   findTrackerByPrefix,
@@ -10,14 +10,8 @@ import {
   matchAutoMintTrigger,
   parseTaskDefinition,
   type IssueDefinition,
-  type TrackerConfig,
 } from "./parser";
-import {
-  createDefinitionBadgeEl,
-  createIssueCardEl,
-  createReferenceLinkEl,
-  type IssuePopoverManager,
-} from "./popover";
+import { createDefinitionBadgeEl } from "./popover";
 
 class IssueDefWidget extends WidgetType {
   constructor(
@@ -42,9 +36,7 @@ class IssueLinkWidget extends WidgetType {
     private label: string,
     private embed: boolean,
     private def: IssueDefinition | null,
-    private onNavigate: (def: IssueDefinition, newLeaf: boolean) => void,
-    private onToggle: (def: IssueDefinition) => void,
-    private popover: IssuePopoverManager
+    private plugin: ObsidianIssuesPlugin
   ) {
     super();
   }
@@ -62,22 +54,18 @@ class IssueLinkWidget extends WidgetType {
     );
   }
   toDOM(): HTMLElement {
-    return this.embed
-      ? createIssueCardEl(this.label, this.def, this.onNavigate, this.onToggle)
-      : createReferenceLinkEl(this.label, this.def, this.onNavigate, this.popover);
+    return this.plugin.renderReferenceEl(this.label, this.embed, this.def);
   }
   ignoreEvent(): boolean {
     return true;
   }
 }
 
-function getSourcePath(state: EditorState): string {
-  return state.field<{ file?: { path: string } | null }>(editorInfoField, false)?.file?.path ?? "";
-}
+const getSourcePath = (state: EditorState) =>
+  state.field<{ file?: { path: string } | null }>(editorInfoField, false)?.file?.path ?? "";
 
-function selectionOverlaps(state: EditorState, from: number, to: number): boolean {
-  return state.selection.ranges.some((r) => r.from <= to && r.to >= from);
-}
+const selectionOverlaps = (state: EditorState, from: number, to: number) =>
+  state.selection.ranges.some((r) => r.from <= to && r.to >= from);
 
 function getFencedLineNumbers(state: EditorState, maxLine: number): Set<number> {
   const lines: string[] = [];
@@ -85,18 +73,7 @@ function getFencedLineNumbers(state: EditorState, maxLine: number): Set<number> 
   return getFencedLines(lines);
 }
 
-export interface LivePreviewCallbacks {
-  saveSettings: () => Promise<void>;
-  onNavigate: (def: IssueDefinition, newLeaf: boolean) => void;
-  onToggle: (def: IssueDefinition) => void;
-}
-
-export function createLivePreviewExtension(
-  index: IssueIndex,
-  getTrackers: () => TrackerConfig[],
-  callbacks: LivePreviewCallbacks,
-  popover: IssuePopoverManager
-): unknown {
+export function createLivePreviewExtension(plugin: ObsidianIssuesPlugin): unknown {
   return ViewPlugin.fromClass(
     class {
       decorations: DecorationSet;
@@ -104,7 +81,7 @@ export function createLivePreviewExtension(
 
       constructor(view: EditorView) {
         this.decorations = this.buildDecorations(view);
-        this.unsubscribe = index.onChange(() => {
+        this.unsubscribe = plugin.index.onChange(() => {
           this.decorations = this.buildDecorations(view);
           view.dispatch({});
         });
@@ -119,34 +96,30 @@ export function createLivePreviewExtension(
 
       destroy(): void {
         this.unsubscribe();
-        popover.hide();
+        plugin.popover.hide();
       }
 
       private maybeAutoMint(update: ViewUpdate): void {
         if (!update.transactions.some((tr) => tr.isUserEvent("input.type"))) return;
 
         const state = update.state;
-        const ranges = state.selection.ranges;
-        if (ranges.length !== 1 || ranges[0].from !== ranges[0].to) return;
+        const [range] = state.selection.ranges;
+        if (state.selection.ranges.length !== 1 || range.from !== range.to) return;
 
-        const tracker = findTrackerForFile(getSourcePath(state), getTrackers());
+        const tracker = findTrackerForFile(getSourcePath(state), plugin.settings.trackers);
         if (!tracker) return;
 
-        const pos = ranges[0].from;
-        const line = state.doc.lineAt(pos);
-        const trigger = matchAutoMintTrigger(line.text, pos - line.from);
+        const line = state.doc.lineAt(range.from);
+        const trigger = matchAutoMintTrigger(line.text, range.from - line.from);
         if (!trigger || getFencedLineNumbers(state, line.number).has(line.number - 1)) return;
 
-        const mintedId = index.allocateNextId(tracker);
-        void callbacks.saveSettings();
+        const insert = `[#${plugin.index.allocateNextId(tracker)}${trigger.priorityCode}]`;
+        void plugin.saveSettings();
 
-        const insert = `[#${mintedId}${trigger.priorityCode}]`;
         const from = line.from + trigger.start;
         const to = line.from + trigger.end;
-        const view = update.view;
-
         queueMicrotask(() => {
-          view.dispatch({
+          update.view.dispatch({
             changes: { from, to, insert },
             selection: { anchor: from + insert.length },
           });
@@ -155,10 +128,10 @@ export function createLivePreviewExtension(
 
       private buildDecorations(view: EditorView): DecorationSet {
         const state = view.state;
-        if (!state.field<boolean>(editorLivePreviewField, false)) return Decoration.none;
-
-        const trackers = getTrackers();
-        if (trackers.length === 0) return Decoration.none;
+        const trackers = plugin.settings.trackers;
+        if (!state.field<boolean>(editorLivePreviewField, false) || trackers.length === 0) {
+          return Decoration.none;
+        }
 
         const sourcePath = getSourcePath(state);
         const fileTracker = sourcePath ? findTrackerForFile(sourcePath, trackers) : null;
@@ -175,43 +148,28 @@ export function createLivePreviewExtension(
             seenLines.add(ln);
 
             const line = state.doc.line(ln);
-            let exclude: { start: number; end: number } | undefined;
-
-            if (fileTracker) {
-              const def = parseTaskDefinition(line.text);
-              if (def) {
-                exclude = { start: def.tagStart, end: def.tagEnd };
-                const absFrom = line.from + def.tagStart;
-                const absTo = line.from + def.tagEnd;
-                if (!selectionOverlaps(state, absFrom, absTo)) {
-                  pending.push({
-                    from: absFrom,
-                    to: absTo,
-                    deco: Decoration.replace({ widget: new IssueDefWidget(def.id, def.priority) }),
-                  });
-                }
-              }
+            const def = fileTracker ? parseTaskDefinition(line.text) : null;
+            if (def && !selectionOverlaps(state, line.from + def.tagStart, line.from + def.tagEnd)) {
+              pending.push({
+                from: line.from + def.tagStart,
+                to: line.from + def.tagEnd,
+                deco: Decoration.replace({ widget: new IssueDefWidget(def.id, def.priority) }),
+              });
             }
 
+            const exclude = def ? { start: def.tagStart, end: def.tagEnd } : undefined;
             for (const ref of findIssueReferences(line.text, exclude)) {
               if (ref.prefix ? !findTrackerByPrefix(ref.prefix, trackers) : !fileTracker) continue;
               const absFrom = line.from + ref.start;
               const absTo = line.from + ref.end;
               if (selectionOverlaps(state, absFrom, absTo)) continue;
 
-              const target = index.resolve(ref.id, sourcePath, ref.prefix);
+              const target = plugin.index.resolve(ref.id, sourcePath, ref.prefix);
               pending.push({
                 from: absFrom,
                 to: absTo,
                 deco: Decoration.replace({
-                  widget: new IssueLinkWidget(
-                    ref.raw,
-                    ref.embed,
-                    target,
-                    callbacks.onNavigate,
-                    callbacks.onToggle,
-                    popover
-                  ),
+                  widget: new IssueLinkWidget(ref.raw, ref.embed, target, plugin),
                 }),
               });
             }

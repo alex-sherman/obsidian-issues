@@ -8,14 +8,20 @@ import {
   type IssueDefinition,
   type IssuesPluginSettings,
 } from "./parser";
-import { IssuePopoverManager, navigateToIssue, toggleIssueCheckbox } from "./popover";
+import {
+  createIssueCardEl,
+  createReferenceLinkEl,
+  IssuePopoverManager,
+  navigateToIssue,
+  toggleIssueCheckbox,
+} from "./popover";
 import { createReadingViewPostProcessor } from "./readingView";
 import { IssuesSettingTab } from "./settings";
 
 export default class ObsidianIssuesPlugin extends Plugin {
   settings: IssuesPluginSettings = { ...DEFAULT_SETTINGS };
   index!: IssueIndex;
-  private popover!: IssuePopoverManager;
+  popover!: IssuePopoverManager;
 
   async onload(): Promise<void> {
     await this.loadSettings();
@@ -23,36 +29,8 @@ export default class ObsidianIssuesPlugin extends Plugin {
     this.popover = new IssuePopoverManager();
     this.index = new IssueIndex(this.app.vault, () => this.settings.trackers);
 
-    const onNavigate = (def: IssueDefinition, newLeaf: boolean) => {
-      void navigateToIssue(this.app, def, newLeaf);
-    };
-    const onToggle = (def: IssueDefinition) => {
-      void toggleIssueCheckbox(this.app, def);
-    };
-
-    this.registerEditorExtension(
-      createLivePreviewExtension(
-        this.index,
-        () => this.settings.trackers,
-        {
-          saveSettings: () => this.saveSettings(),
-          onNavigate,
-          onToggle,
-        },
-        this.popover
-      )
-    );
-
-    this.registerMarkdownPostProcessor(
-      createReadingViewPostProcessor(
-        this.index,
-        () => this.settings.trackers,
-        onNavigate,
-        onToggle,
-        this.popover
-      )
-    );
-
+    this.registerEditorExtension(createLivePreviewExtension(this));
+    this.registerMarkdownPostProcessor(createReadingViewPostProcessor(this));
     this.registerView(ISSUES_VIEW_TYPE, (leaf) => new IssuesView(leaf, this));
     this.addRibbonIcon("list-todo", "Open Issues view", () => void this.activateIssuesView());
 
@@ -61,7 +39,6 @@ export default class ObsidianIssuesPlugin extends Plugin {
       name: "Open Issues view",
       callback: () => void this.activateIssuesView(),
     });
-
     this.addCommand({
       id: "rescan-issues",
       name: "Rescan issue folders",
@@ -73,16 +50,11 @@ export default class ObsidianIssuesPlugin extends Plugin {
 
     this.addSettingTab(new IssuesSettingTab(this.app, this));
 
-    this.registerEvent(
-      this.app.vault.on("create", (file) => {
-        if (file instanceof TFile && file.extension === "md") void this.index.updateFile(file);
-      })
-    );
-    this.registerEvent(
-      this.app.vault.on("modify", (file) => {
-        if (file instanceof TFile && file.extension === "md") void this.index.updateFile(file);
-      })
-    );
+    const onUpdate = (file: unknown) => {
+      if (file instanceof TFile && file.extension === "md") void this.index.updateFile(file);
+    };
+    this.registerEvent(this.app.vault.on("create", onUpdate));
+    this.registerEvent(this.app.vault.on("modify", onUpdate));
     this.registerEvent(
       this.app.vault.on("delete", (file) => {
         if (file instanceof TFile && file.extension === "md") this.index.removeFile(file.path);
@@ -90,11 +62,8 @@ export default class ObsidianIssuesPlugin extends Plugin {
     );
     this.registerEvent(
       this.app.vault.on("rename", (file, oldPath) => {
-        if (file instanceof TFile && file.extension === "md") {
-          void this.index.renameFile(file, oldPath);
-        } else {
-          this.index.removeFile(oldPath);
-        }
+        if (file instanceof TFile && file.extension === "md") void this.index.renameFile(file, oldPath);
+        else this.index.removeFile(oldPath);
       })
     );
 
@@ -103,6 +72,20 @@ export default class ObsidianIssuesPlugin extends Plugin {
 
   onunload(): void {
     this.popover?.hide();
+  }
+
+  openIssue = (def: IssueDefinition, newLeaf: boolean): void => {
+    void navigateToIssue(this.app, def, newLeaf);
+  };
+
+  toggleIssue = (def: IssueDefinition): void => {
+    void toggleIssueCheckbox(this.app, def);
+  };
+
+  renderReferenceEl(label: string, embed: boolean, def: IssueDefinition | null): HTMLElement {
+    return embed
+      ? createIssueCardEl(label, def, this.openIssue, this.toggleIssue)
+      : createReferenceLinkEl(label, def, this.openIssue, this.popover);
   }
 
   async activateIssuesView(): Promise<void> {

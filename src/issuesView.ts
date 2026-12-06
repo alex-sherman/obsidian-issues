@@ -2,7 +2,7 @@ import { ItemView, type WorkspaceLeaf } from "obsidian";
 import { filterAndSortIssues, type SortMode, type StatusFilter } from "./index";
 import type ObsidianIssuesPlugin from "./main";
 import { findTrackerForFile, normalizeFolderPath, PRIORITIES } from "./parser";
-import { createIssueCardEl, navigateToIssue, toggleIssueCheckbox } from "./popover";
+import { createIssueCardEl } from "./popover";
 
 export const ISSUES_VIEW_TYPE = "obsidian-issues-view";
 const ALL_FOLDERS = "__ALL__";
@@ -232,12 +232,6 @@ export class IssuesView extends ItemView {
     }
 
     const showPrefix = !this.currentFileOnly && this.selectedFolder === ALL_FOLDERS && trackers.length > 1;
-    const onNavigate = (def: Parameters<typeof navigateToIssue>[1], newLeaf: boolean) => {
-      void navigateToIssue(this.app, def, newLeaf);
-    };
-    const onToggle = (def: Parameters<typeof toggleIssueCheckbox>[1]) => {
-      void toggleIssueCheckbox(this.app, def);
-    };
     let lastFile = "";
 
     for (const issue of visible) {
@@ -247,7 +241,9 @@ export class IssuesView extends ItemView {
       }
 
       const label = showPrefix ? `${issue.prefix}#${issue.id}` : `#${issue.id}`;
-      this.listEl.appendChild(createIssueCardEl(label, issue, onNavigate, onToggle));
+      this.listEl.appendChild(
+        createIssueCardEl(label, issue, this.plugin.openIssue, this.plugin.toggleIssue)
+      );
     }
   }
 }

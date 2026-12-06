@@ -1,8 +1,21 @@
 import { MarkdownView, Notice, TFile, type App } from "obsidian";
 import { toggleCheckboxOnLine, type IssueDefinition } from "./parser";
 
-export function priorityClassName(priority: string): string {
-  return `oi-priority-${priority.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "")}`;
+const prioClass = (priority: string) => `oi-priority-${priority.toLowerCase()}`;
+
+function attachNavHandlers(el: HTMLElement, onOpen: (newLeaf: boolean) => void): void {
+  el.addEventListener("mousedown", (e) => {
+    if (e.button === 1) {
+      e.preventDefault();
+      e.stopPropagation();
+      onOpen(true);
+    }
+  });
+  el.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onOpen(e.ctrlKey || e.metaKey);
+  });
 }
 
 export async function navigateToIssue(
@@ -35,8 +48,7 @@ export async function toggleIssueCheckbox(app: App, def: IssueDefinition): Promi
   await app.vault.process(file, (content) => {
     const eol = content.includes("\r\n") ? "\r\n" : "\n";
     const lines = content.split(/\r?\n/);
-    const current = lines[def.line];
-    const toggled = current !== undefined ? toggleCheckboxOnLine(current) : null;
+    const toggled = lines[def.line] !== undefined ? toggleCheckboxOnLine(lines[def.line]) : null;
     if (!toggled) return content;
     lines[def.line] = toggled;
     return lines.join(eol);
@@ -47,13 +59,7 @@ export function createDefinitionBadgeEl(id: number, priority?: string): HTMLElem
   const badge = document.createElement("span");
   badge.className = "oi-issue-def";
   badge.createSpan({ cls: "oi-issue-card-id", text: `#${id}` });
-  if (priority) {
-    const prioEl = badge.createSpan({
-      cls: `oi-issue-priority ${priorityClassName(priority)}`,
-      text: priority,
-    });
-    badge.appendChild(prioEl);
-  }
+  if (priority) badge.createSpan({ cls: `oi-issue-priority ${prioClass(priority)}`, text: priority });
   return badge;
 }
 
@@ -77,19 +83,9 @@ export function createReferenceLinkEl(
 
   link.addEventListener("mouseenter", () => popover.show(link, def));
   link.addEventListener("mouseleave", () => popover.hide());
-  link.addEventListener("mousedown", (e) => {
-    if (e.button === 1) {
-      e.preventDefault();
-      e.stopPropagation();
-      popover.hide();
-      onNavigate(def, true);
-    }
-  });
-  link.addEventListener("click", (e) => {
-    e.preventDefault();
-    e.stopPropagation();
+  attachNavHandlers(link, (newLeaf) => {
     popover.hide();
-    onNavigate(def, e.ctrlKey || e.metaKey);
+    onNavigate(def, newLeaf);
   });
 
   return link;
@@ -112,17 +108,24 @@ export function createIssueCardEl(
   }
 
   if (def.checked) card.classList.add("is-checked");
-  if (def.priority) card.classList.add(priorityClassName(def.priority));
+  if (def.priority) card.classList.add(prioClass(def.priority));
 
   const left = card.createSpan({ cls: "oi-issue-card-left" });
   const top = left.createSpan({ cls: "oi-issue-card-top" });
+  const canToggle = def.hasCheckbox && Boolean(onToggle);
   const statusEl = top.createSpan({
-    cls: `oi-issue-card-status${def.hasCheckbox && onToggle ? " is-toggleable" : ""}`,
+    cls: `oi-issue-card-status${canToggle ? " is-toggleable" : ""}`,
     text: def.checked ? "✓" : def.hasCheckbox ? "○" : "•",
   });
-  if (def.hasCheckbox && onToggle) {
-    let isChecked = def.checked;
-    statusEl.setAttribute("aria-label", isChecked ? "Mark open" : "Mark done");
+
+  if (canToggle && onToggle) {
+    let checked = def.checked;
+    const syncStatus = () => {
+      card.classList.toggle("is-checked", checked);
+      statusEl.textContent = checked ? "✓" : "○";
+      statusEl.setAttribute("aria-label", checked ? "Mark open" : "Mark done");
+    };
+    statusEl.setAttribute("aria-label", checked ? "Mark open" : "Mark done");
     statusEl.addEventListener("mousedown", (e) => {
       e.preventDefault();
       e.stopPropagation();
@@ -130,51 +133,27 @@ export function createIssueCardEl(
     statusEl.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      isChecked = !isChecked;
-      card.classList.toggle("is-checked", isChecked);
-      statusEl.textContent = isChecked ? "✓" : "○";
-      statusEl.setAttribute("aria-label", isChecked ? "Mark open" : "Mark done");
+      checked = !checked;
+      syncStatus();
       onToggle(def);
     });
   }
+
   top.createSpan({
     cls: "oi-issue-card-id",
     text: label.startsWith("!") ? label.slice(1) : label,
   });
   if (def.priority) {
-    top.createSpan({
-      cls: `oi-issue-priority ${priorityClassName(def.priority)}`,
-      text: def.priority,
-    });
+    top.createSpan({ cls: `oi-issue-priority ${prioClass(def.priority)}`, text: def.priority });
   }
 
   const fileName = (def.filePath.split("/").pop() || def.filePath).replace(/\.md$/i, "");
-  left.createSpan({
-    cls: "oi-issue-card-meta",
-    text: fileName,
-    attr: { title: def.filePath },
-  });
+  left.createSpan({ cls: "oi-issue-card-meta", text: fileName, attr: { title: def.filePath } });
 
   const titleText = def.title || "(untitled issue)";
-  card.createSpan({
-    cls: "oi-issue-card-title",
-    text: titleText,
-    attr: { title: titleText },
-  });
+  card.createSpan({ cls: "oi-issue-card-title", text: titleText, attr: { title: titleText } });
 
-  card.addEventListener("mousedown", (e) => {
-    if (e.button === 1) {
-      e.preventDefault();
-      e.stopPropagation();
-      onNavigate(def, true);
-    }
-  });
-  card.addEventListener("click", (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    onNavigate(def, e.ctrlKey || e.metaKey);
-  });
-
+  attachNavHandlers(card, (newLeaf) => onNavigate(def, newLeaf));
   return card;
 }
 
