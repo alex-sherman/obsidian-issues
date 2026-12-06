@@ -91,6 +91,7 @@ declare module "obsidian" {
     getRightLeaf(split: boolean): WorkspaceLeaf | null;
     revealLeaf(leaf: WorkspaceLeaf): void;
     onLayoutReady(callback: () => unknown): void;
+    on(name: "active-leaf-change", callback: () => unknown): EventRef;
   }
 
   export class App {

@@ -1,7 +1,7 @@
 import { ItemView, type WorkspaceLeaf } from "obsidian";
 import { filterAndSortIssues, type SortMode, type StatusFilter } from "./index";
 import type ObsidianIssuesPlugin from "./main";
-import { findTrackerForFile, normalizeFolderPath, type IssueDefinition } from "./parser";
+import { findTrackerForFile, normalizeFolderPath, PRIORITIES } from "./parser";
 import { navigateToIssue, priorityClassName } from "./popover";
 
 export const ISSUES_VIEW_TYPE = "obsidian-issues-view";
@@ -9,6 +9,7 @@ const ALL_FOLDERS = "__ALL__";
 
 export class IssuesView extends ItemView {
   private selectedFolder = ALL_FOLDERS;
+  private currentFileOnly = false;
   private statusFilter: StatusFilter = "open";
   private priorityFilter = "";
   private sortMode: SortMode = "id-desc";
@@ -50,6 +51,11 @@ export class IssuesView extends ItemView {
     this.refresh();
 
     this.unsubscribe = this.plugin.index.onChange(() => this.refresh());
+    this.registerEvent(
+      this.app.workspace.on("active-leaf-change", () => {
+        if (this.currentFileOnly) this.renderList();
+      })
+    );
   }
 
   async onClose(): Promise<void> {
@@ -70,12 +76,24 @@ export class IssuesView extends ItemView {
 
     const controls = root.createDiv({ cls: "oi-view-controls" });
 
-    // Folder selector + rescan
+    // Folder selector + current file toggle + rescan
     const folderRow = controls.createDiv({ cls: "oi-view-row" });
     this.folderSelect = folderRow.createEl("select", { cls: "dropdown oi-view-select-folder" });
     this.folderSelect.addEventListener("change", () => {
       this.selectedFolder = this.folderSelect.value;
       this.priorityFilter = "";
+      this.renderList();
+    });
+
+    const fileToggleBtn = folderRow.createEl("button", {
+      cls: "oi-status-pill oi-view-file-toggle",
+      attr: { "aria-label": "Filter to issues in the current file" },
+      text: "This file",
+    });
+    fileToggleBtn.addEventListener("click", () => {
+      this.currentFileOnly = !this.currentFileOnly;
+      fileToggleBtn.toggleClass("is-active", this.currentFileOnly);
+      this.folderSelect.disabled = this.currentFileOnly;
       this.renderList();
     });
 
@@ -119,6 +137,8 @@ export class IssuesView extends ItemView {
     }
 
     this.prioritySelect = filterRow.createEl("select", { cls: "dropdown oi-view-select-sm" });
+    this.prioritySelect.createEl("option", { value: "", text: "All priorities" });
+    for (const p of PRIORITIES) this.prioritySelect.createEl("option", { value: p, text: p });
     this.prioritySelect.addEventListener("change", () => {
       this.priorityFilter = this.prioritySelect.value;
       this.renderList();
@@ -173,21 +193,6 @@ export class IssuesView extends ItemView {
     this.folderSelect.value = this.selectedFolder;
   }
 
-  private syncPriorityOptions(issues: readonly IssueDefinition[]): void {
-    const seen = new Set<string>();
-    for (const p of this.plugin.settings.priorities) if (p.trim()) seen.add(p.trim());
-    for (const i of issues) if (i.priority) seen.add(i.priority);
-
-    this.prioritySelect.empty();
-    this.prioritySelect.createEl("option", { value: "", text: "All priorities" });
-    for (const label of seen) this.prioritySelect.createEl("option", { value: label, text: label });
-
-    if (!Array.from(seen).some((s) => s.toLowerCase() === this.priorityFilter.toLowerCase())) {
-      this.priorityFilter = "";
-    }
-    this.prioritySelect.value = this.priorityFilter;
-  }
-
   private renderList(): void {
     const trackers = this.plugin.settings.trackers;
     this.listEl.empty();
@@ -201,17 +206,19 @@ export class IssuesView extends ItemView {
       return;
     }
 
-    const raw = this.plugin.index.getIssuesForFolder(
-      this.selectedFolder === ALL_FOLDERS ? undefined : this.selectedFolder
+    let raw = this.plugin.index.getIssuesForFolder(
+      this.currentFileOnly || this.selectedFolder === ALL_FOLDERS ? undefined : this.selectedFolder
     );
-    this.syncPriorityOptions(raw);
+    if (this.currentFileOnly) {
+      const activePath = this.app.workspace.getActiveFile()?.path;
+      raw = activePath ? raw.filter((i) => i.filePath === activePath) : [];
+    }
 
     const visible = filterAndSortIssues(raw, {
       status: this.statusFilter,
       priority: this.priorityFilter,
       search: this.searchQuery,
       sort: this.sortMode,
-      priorityOrder: this.plugin.settings.priorities,
     });
 
     const openCount = raw.filter((i) => !i.checked).length;
@@ -224,7 +231,7 @@ export class IssuesView extends ItemView {
       return;
     }
 
-    const showPrefix = this.selectedFolder === ALL_FOLDERS && trackers.length > 1;
+    const showPrefix = !this.currentFileOnly && this.selectedFolder === ALL_FOLDERS && trackers.length > 1;
     let lastFile = "";
 
     for (const issue of visible) {

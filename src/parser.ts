@@ -6,12 +6,20 @@ export interface TrackerConfig {
 
 export interface IssuesPluginSettings {
   trackers: TrackerConfig[];
-  priorities: string[];
 }
 
 export const DEFAULT_SETTINGS: IssuesPluginSettings = {
   trackers: [],
-  priorities: ["High", "Med", "Low"],
+};
+
+export const PRIORITIES = ["Critical", "High", "Med", "Low"] as const;
+export type Priority = (typeof PRIORITIES)[number];
+
+const PRIORITY_BY_CODE: Record<string, Priority> = {
+  c: "Critical",
+  h: "High",
+  m: "Med",
+  l: "Low",
 };
 
 export interface IssueDefinition {
@@ -23,6 +31,7 @@ export interface IssueDefinition {
   line: number;
   title: string;
   checked: boolean;
+  contentStart: number;
   tagStart: number;
   tagEnd: number;
 }
@@ -40,6 +49,7 @@ export interface ParsedTaskDefinition {
   priority?: string;
   checked: boolean;
   title: string;
+  contentStart: number;
   tagStart: number;
   tagEnd: number;
 }
@@ -53,26 +63,13 @@ export interface AutoMintMatch {
 const TASK_LINE_RE = /^(\s*(?:[-*+]|\d+\.)\s+\[([ xX])\]\s+)(.*)$/;
 const BULLET_LINE_RE = /^(\s*(?:[-*+]|\d+\.)\s+)(.*)$/;
 const HEADING_LINE_RE = /^(\s*#{1,6}\s+)(.*)$/;
-const BRACKET_TAG_RE = /\[#(\d+)([A-Za-z])?\](?!\()/g;
+const BRACKET_TAG_RE = /\[#(\d+)([chml])?\](?!\()/gi;
 const ISSUE_REF_RE = /(?:^|[^\w/#&])(?:([A-Za-z][A-Za-z0-9_-]*)#(\d+)|#(\d+))(?![\w#])/g;
 const IGNORED_SPAN_RE = /`+[^`]*`+|\[[^\]]*\]\([^)\s]+\)|https?:\/\/\S+/g;
 const FENCE_RE = /^\s*(`{3,}|~{3,})/;
 
-export function shortenPriorityCode(priority: string | undefined): string {
-  const trimmed = priority?.trim();
-  return trimmed ? trimmed[0].toLowerCase() : "";
-}
-
-export function expandPriorityCode(
-  code: string | undefined,
-  priorities: readonly string[] = DEFAULT_SETTINGS.priorities
-): string | undefined {
-  const letter = code?.trim().toLowerCase();
-  if (!letter) return undefined;
-  return (
-    priorities.find((p) => shortenPriorityCode(p) === letter) ??
-    letter.toUpperCase()
-  );
+export function expandPriorityCode(code: string | undefined): Priority | undefined {
+  return code ? PRIORITY_BY_CODE[code.toLowerCase()] : undefined;
 }
 
 export function normalizeFolderPath(folder: string): string {
@@ -148,10 +145,7 @@ function overlapsAny(
   return spans.some((s) => start < s.end && end > s.start);
 }
 
-export function parseTaskDefinition(
-  line: string,
-  priorities: readonly string[] = DEFAULT_SETTINGS.priorities
-): ParsedTaskDefinition | null {
+export function parseTaskDefinition(line: string): ParsedTaskDefinition | null {
   const taskMatch = TASK_LINE_RE.exec(line);
   const match = taskMatch || BULLET_LINE_RE.exec(line) || HEADING_LINE_RE.exec(line);
   if (!match) return null;
@@ -177,9 +171,10 @@ export function parseTaskDefinition(
 
     return {
       id,
-      priority: expandPriorityCode(m[2], priorities),
+      priority: expandPriorityCode(m[2]),
       checked: taskMatch ? taskMatch[2].toLowerCase() === "x" : false,
       title,
+      contentStart: prefixLen,
       tagStart: start,
       tagEnd: end,
     };
@@ -212,11 +207,7 @@ export function findIssueReferences(
   return results;
 }
 
-export function matchAutoMintTrigger(
-  line: string,
-  cursorCh: number,
-  priorities: readonly string[]
-): AutoMintMatch | null {
+export function matchAutoMintTrigger(line: string, cursorCh: number): AutoMintMatch | null {
   const before = line.slice(0, cursorCh);
   const ignored = getIgnoredSpans(line);
 
@@ -225,13 +216,10 @@ export function matchAutoMintTrigger(
     return overlapsAny(start, cursorCh, ignored) ? null : { start, end: cursorCh, priorityCode: "" };
   }
 
-  const m = /\[#([A-Za-z])$/.exec(before);
+  const m = /\[#([chml])$/i.exec(before);
   if (!m) return null;
-
-  const letter = m[1].toLowerCase();
-  if (!priorities.some((p) => shortenPriorityCode(p) === letter)) return null;
 
   const start = cursorCh - 3;
   const end = line[cursorCh] === "]" ? cursorCh + 1 : cursorCh;
-  return overlapsAny(start, end, ignored) ? null : { start, end, priorityCode: letter };
+  return overlapsAny(start, end, ignored) ? null : { start, end, priorityCode: m[1].toLowerCase() };
 }

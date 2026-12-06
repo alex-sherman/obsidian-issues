@@ -15,7 +15,7 @@ import {
 } from "./popover";
 
 const SKIP_TAGS = new Set(["CODE", "PRE", "A", "SCRIPT", "STYLE"]);
-const DEF_BRACKET_RE = /\[#(\d+)([A-Za-z])?\]/;
+const DEF_BRACKET_RE = /\[#(\d+)([chml])?\]/i;
 
 function shouldSkip(el: HTMLElement | null): boolean {
   for (let cur = el; cur; cur = cur.parentElement) {
@@ -38,7 +38,6 @@ function replaceTextMatch(node: Text, start: number, end: number, replacement: H
 export function createReadingViewPostProcessor(
   index: IssueIndex,
   getTrackers: () => TrackerConfig[],
-  getPriorities: () => string[],
   onNavigate: (def: IssueDefinition, newLeaf: boolean) => void,
   popover: IssuePopoverManager
 ): MarkdownPostProcessor {
@@ -49,7 +48,6 @@ export function createReadingViewPostProcessor(
     const fileTracker = ctx.sourcePath ? findTrackerForFile(ctx.sourcePath, trackers) : null;
 
     if (fileTracker) {
-      const priorities = getPriorities();
       for (const container of Array.from(el.querySelectorAll<HTMLElement>("li, li > p, h1, h2, h3, h4, h5, h6"))) {
         for (const node of Array.from(container.childNodes)) {
           if (node.nodeType !== Node.TEXT_NODE) continue;
@@ -59,7 +57,7 @@ export function createReadingViewPostProcessor(
             node as Text,
             m.index,
             m.index + m[0].length,
-            createDefinitionBadgeEl(Number.parseInt(m[1], 10), expandPriorityCode(m[2], priorities))
+            createDefinitionBadgeEl(Number.parseInt(m[1], 10), expandPriorityCode(m[2]))
           );
           break;
         }

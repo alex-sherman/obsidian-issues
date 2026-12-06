@@ -1,11 +1,11 @@
 import type { TFile, Vault } from "obsidian";
 import {
-  DEFAULT_SETTINGS,
   findTrackerByPrefix,
   findTrackerForFile,
   getFencedLines,
   normalizeFolderPath,
   parseTaskDefinition,
+  PRIORITIES,
   type IssueDefinition,
   type TrackerConfig,
 } from "./parser";
@@ -18,7 +18,6 @@ export interface IssueQueryOptions {
   priority: string;
   search: string;
   sort: SortMode;
-  priorityOrder: readonly string[];
 }
 
 export function filterAndSortIssues(
@@ -28,9 +27,8 @@ export function filterAndSortIssues(
   const q = opts.search.trim().toLowerCase();
   const prio = opts.priority.trim().toLowerCase();
   const rank = (p?: string) => {
-    if (!p) return opts.priorityOrder.length + 1;
-    const idx = opts.priorityOrder.findIndex((o) => o.trim().toLowerCase() === p.trim().toLowerCase());
-    return idx === -1 ? opts.priorityOrder.length : idx;
+    const idx = p ? PRIORITIES.findIndex((o) => o.toLowerCase() === p.toLowerCase()) : -1;
+    return idx === -1 ? PRIORITIES.length : idx;
   };
 
   return issues
@@ -59,8 +57,7 @@ export class IssueIndex {
 
   constructor(
     private vault: Vault,
-    private getTrackers: () => TrackerConfig[],
-    private getPriorities: () => string[] = () => [...DEFAULT_SETTINGS.priorities]
+    private getTrackers: () => TrackerConfig[]
   ) {}
 
   onChange(listener: () => void): () => void {
@@ -111,7 +108,7 @@ export class IssueIndex {
 
     for (let i = 0; i < lines.length; i++) {
       if (fenced.has(i)) continue;
-      const parsed = parseTaskDefinition(lines[i], this.getPriorities());
+      const parsed = parseTaskDefinition(lines[i]);
       if (parsed) {
         entries.push({ trackerFolder: folder, prefix: tracker.prefix, filePath, line: i, ...parsed });
       }

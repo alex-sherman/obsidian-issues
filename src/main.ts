@@ -21,11 +21,7 @@ export default class ObsidianIssuesPlugin extends Plugin {
     await this.loadSettings();
 
     this.popover = new IssuePopoverManager();
-    this.index = new IssueIndex(
-      this.app.vault,
-      () => this.settings.trackers,
-      () => this.settings.priorities
-    );
+    this.index = new IssueIndex(this.app.vault, () => this.settings.trackers);
 
     const onNavigate = (def: IssueDefinition, newLeaf: boolean) => {
       void navigateToIssue(this.app, def, newLeaf);
@@ -36,7 +32,6 @@ export default class ObsidianIssuesPlugin extends Plugin {
         this.index,
         () => this.settings.trackers,
         {
-          getPriorities: () => this.settings.priorities,
           saveSettings: () => this.saveSettings(),
           onNavigate,
         },
@@ -48,7 +43,6 @@ export default class ObsidianIssuesPlugin extends Plugin {
       createReadingViewPostProcessor(
         this.index,
         () => this.settings.trackers,
-        () => this.settings.priorities,
         onNavigate,
         this.popover
       )
@@ -139,10 +133,6 @@ export default class ObsidianIssuesPlugin extends Plugin {
         prefix: (t.prefix ?? "").trim(),
         nextId: Math.max(1, Number(t.nextId) || 1),
       })),
-      priorities:
-        Array.isArray(saved?.priorities) && saved.priorities.length > 0
-          ? saved.priorities
-          : [...DEFAULT_SETTINGS.priorities],
     };
   }
 

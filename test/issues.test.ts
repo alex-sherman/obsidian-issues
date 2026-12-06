@@ -32,14 +32,15 @@ describe("parseTaskDefinition", () => {
     expect(d4?.id).toBe(99);
     expect(d4?.priority).toBeUndefined();
 
-    const d5 = parseTaskDefinition("### Major refactor [#42h]");
+    const d5 = parseTaskDefinition("### Major refactor [#42c]");
     expect(d5?.id).toBe(42);
-    expect(d5?.priority).toBe("High");
+    expect(d5?.priority).toBe("Critical");
   });
 
-  test("ignores non-bracket formats, markdown links, inline code, and plain prose", () => {
+  test("ignores non-bracket formats, unknown priority letters, markdown links, inline code, and plain prose", () => {
     expect(parseTaskDefinition("- [ ] Old style *(Med, #1104)*")).toBeNull();
     expect(parseTaskDefinition("- [ ] Bare reference #1104")).toBeNull();
+    expect(parseTaskDefinition("- [ ] Unknown priority [#1104x]")).toBeNull();
     expect(parseTaskDefinition("- [ ] See [#1234](https://example.com)")).toBeNull();
     expect(parseTaskDefinition("- [ ] Document `[#1104m]` format")).toBeNull();
     expect(parseTaskDefinition("Plain prose mentioning [#1104m]")).toBeNull();
@@ -65,23 +66,21 @@ describe("findIssueReferences", () => {
 });
 
 describe("matchAutoMintTrigger", () => {
-  const priorities = ["High", "Med", "Low"];
-
-  test("matches [#m, [#H, [#l with or without auto-closed ]", () => {
-    expect(matchAutoMintTrigger("- [ ] Fix audio [#m]", 19, priorities)).toEqual({
+  test("matches [#c, [#h, [#m, [#l (case-insensitive) with or without auto-closed ]", () => {
+    expect(matchAutoMintTrigger("- [ ] Fix audio [#m]", 19)).toEqual({
       start: 16,
       end: 20,
       priorityCode: "m",
     });
-    expect(matchAutoMintTrigger("- [ ] Fix audio [#H", 19, priorities)).toEqual({
+    expect(matchAutoMintTrigger("- [ ] Fix audio [#C", 19)).toEqual({
       start: 16,
       end: 19,
-      priorityCode: "h",
+      priorityCode: "c",
     });
   });
 
   test("matches [#] for no-priority minting", () => {
-    expect(matchAutoMintTrigger("- [ ] Fix audio [#]", 19, priorities)).toEqual({
+    expect(matchAutoMintTrigger("- [ ] Fix audio [#]", 19)).toEqual({
       start: 16,
       end: 19,
       priorityCode: "",
@@ -89,8 +88,8 @@ describe("matchAutoMintTrigger", () => {
   });
 
   test("ignores unknown priority letters and inline code", () => {
-    expect(matchAutoMintTrigger("- [ ] Test [#x]", 14, priorities)).toBeNull();
-    expect(matchAutoMintTrigger("- [ ] Test `[#m]`", 15, priorities)).toBeNull();
+    expect(matchAutoMintTrigger("- [ ] Test [#x]", 14)).toBeNull();
+    expect(matchAutoMintTrigger("- [ ] Test `[#m]`", 15)).toBeNull();
   });
 });
 
@@ -164,7 +163,6 @@ describe("IssueIndex & filterAndSortIssues", () => {
         priority: "",
         search: "",
         sort: "id-desc",
-        priorityOrder: ["High", "Med", "Low"],
       }).map((i) => i.id)
     ).toEqual([1316]);
 
@@ -174,7 +172,6 @@ describe("IssueIndex & filterAndSortIssues", () => {
         priority: "",
         search: "#1574",
         sort: "id-desc",
-        priorityOrder: ["High", "Med", "Low"],
       }).map((i) => i.id)
     ).toEqual([1574]);
   });

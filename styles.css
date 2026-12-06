@@ -30,24 +30,20 @@
   letter-spacing: 0.02em;
 }
 
-.oi-priority-high,
-.oi-priority-urgent,
-.oi-priority-critical,
-.oi-priority-p0,
-.oi-priority-p1 {
+.oi-priority-critical {
   color: var(--color-red, #e22c3c);
 }
 
-.oi-priority-med,
-.oi-priority-medium,
-.oi-priority-p2 {
+.oi-priority-high {
   color: var(--color-orange, #fa9f50);
 }
 
-.oi-priority-low,
-.oi-priority-p3,
-.oi-priority-p4 {
+.oi-priority-med {
   color: var(--color-blue, #54b6f8);
+}
+
+.oi-priority-low {
+  color: var(--color-green, #26df85);
 }
 
 /* Clickable issue reference link */
@@ -210,6 +206,12 @@
   padding: 4px 8px;
   font-size: 0.95em;
   line-height: 1;
+}
+
+.oi-view-file-toggle {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  flex-shrink: 0;
 }
 
 .oi-view-search {

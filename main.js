@@ -46,25 +46,24 @@ var import_obsidian5 = require("obsidian");
 
 // src/parser.ts
 var DEFAULT_SETTINGS = {
-  trackers: [],
-  priorities: ["High", "Med", "Low"]
+  trackers: []
+};
+var PRIORITIES = ["Critical", "High", "Med", "Low"];
+var PRIORITY_BY_CODE = {
+  c: "Critical",
+  h: "High",
+  m: "Med",
+  l: "Low"
 };
 var TASK_LINE_RE = /^(\s*(?:[-*+]|\d+\.)\s+\[([ xX])\]\s+)(.*)$/;
 var BULLET_LINE_RE = /^(\s*(?:[-*+]|\d+\.)\s+)(.*)$/;
 var HEADING_LINE_RE = /^(\s*#{1,6}\s+)(.*)$/;
-var BRACKET_TAG_RE = /\[#(\d+)([A-Za-z])?\](?!\()/g;
+var BRACKET_TAG_RE = /\[#(\d+)([chml])?\](?!\()/gi;
 var ISSUE_REF_RE = /(?:^|[^\w/#&])(?:([A-Za-z][A-Za-z0-9_-]*)#(\d+)|#(\d+))(?![\w#])/g;
 var IGNORED_SPAN_RE = /`+[^`]*`+|\[[^\]]*\]\([^)\s]+\)|https?:\/\/\S+/g;
 var FENCE_RE = /^\s*(`{3,}|~{3,})/;
-function shortenPriorityCode(priority) {
-  const trimmed = priority?.trim();
-  return trimmed ? trimmed[0].toLowerCase() : "";
-}
-function expandPriorityCode(code, priorities = DEFAULT_SETTINGS.priorities) {
-  const letter = code?.trim().toLowerCase();
-  if (!letter)
-    return;
-  return priorities.find((p) => shortenPriorityCode(p) === letter) ?? letter.toUpperCase();
+function expandPriorityCode(code) {
+  return code ? PRIORITY_BY_CODE[code.toLowerCase()] : undefined;
 }
 function normalizeFolderPath(folder) {
   return folder.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
@@ -123,7 +122,7 @@ function getIgnoredSpans(line) {
 function overlapsAny(start, end, spans) {
   return spans.some((s) => start < s.end && end > s.start);
 }
-function parseTaskDefinition(line, priorities = DEFAULT_SETTINGS.priorities) {
+function parseTaskDefinition(line) {
   const taskMatch = TASK_LINE_RE.exec(line);
   const match = taskMatch || BULLET_LINE_RE.exec(line) || HEADING_LINE_RE.exec(line);
   if (!match)
@@ -143,9 +142,10 @@ function parseTaskDefinition(line, priorities = DEFAULT_SETTINGS.priorities) {
     const title = (line.slice(prefixLen, start) + " " + line.slice(end)).replace(/\s+/g, " ").replace(/\*\*(.*?)\*\*/g, "$1").replace(/__(.*?)__/g, "$1").trim();
     return {
       id,
-      priority: expandPriorityCode(m[2], priorities),
+      priority: expandPriorityCode(m[2]),
       checked: taskMatch ? taskMatch[2].toLowerCase() === "x" : false,
       title,
+      contentStart: prefixLen,
       tagStart: start,
       tagEnd: end
     };
@@ -173,22 +173,19 @@ function findIssueReferences(line, excludeRange) {
   }
   return results;
 }
-function matchAutoMintTrigger(line, cursorCh, priorities) {
+function matchAutoMintTrigger(line, cursorCh) {
   const before = line.slice(0, cursorCh);
   const ignored = getIgnoredSpans(line);
   if (before.endsWith("[#]")) {
     const start2 = cursorCh - 3;
     return overlapsAny(start2, cursorCh, ignored) ? null : { start: start2, end: cursorCh, priorityCode: "" };
   }
-  const m = /\[#([A-Za-z])$/.exec(before);
+  const m = /\[#([chml])$/i.exec(before);
   if (!m)
-    return null;
-  const letter = m[1].toLowerCase();
-  if (!priorities.some((p) => shortenPriorityCode(p) === letter))
     return null;
   const start = cursorCh - 3;
   const end = line[cursorCh] === "]" ? cursorCh + 1 : cursorCh;
-  return overlapsAny(start, end, ignored) ? null : { start, end, priorityCode: letter };
+  return overlapsAny(start, end, ignored) ? null : { start, end, priorityCode: m[1].toLowerCase() };
 }
 
 // src/index.ts
@@ -196,10 +193,8 @@ function filterAndSortIssues(issues, opts) {
   const q = opts.search.trim().toLowerCase();
   const prio = opts.priority.trim().toLowerCase();
   const rank = (p) => {
-    if (!p)
-      return opts.priorityOrder.length + 1;
-    const idx = opts.priorityOrder.findIndex((o) => o.trim().toLowerCase() === p.trim().toLowerCase());
-    return idx === -1 ? opts.priorityOrder.length : idx;
+    const idx = p ? PRIORITIES.findIndex((o) => o.toLowerCase() === p.toLowerCase()) : -1;
+    return idx === -1 ? PRIORITIES.length : idx;
   };
   return issues.filter((issue) => {
     if (opts.status === "open" && issue.checked)
@@ -228,14 +223,12 @@ function filterAndSortIssues(issues, opts) {
 class IssueIndex {
   vault;
   getTrackers;
-  getPriorities;
   byFile = new Map;
   byTracker = new Map;
   listeners = new Set;
-  constructor(vault, getTrackers, getPriorities = () => [...DEFAULT_SETTINGS.priorities]) {
+  constructor(vault, getTrackers) {
     this.vault = vault;
     this.getTrackers = getTrackers;
-    this.getPriorities = getPriorities;
   }
   onChange(listener) {
     this.listeners.add(listener);
@@ -281,7 +274,7 @@ class IssueIndex {
     for (let i = 0;i < lines.length; i++) {
       if (fenced.has(i))
         continue;
-      const parsed = parseTaskDefinition(lines[i], this.getPriorities());
+      const parsed = parseTaskDefinition(lines[i]);
       if (parsed) {
         entries.push({ trackerFolder: folder, prefix: tracker.prefix, filePath, line: i, ...parsed });
       }
@@ -348,11 +341,13 @@ async function navigateToIssue(app, def, openInNewLeaf = false) {
     return;
   }
   const leaf = app.workspace.getLeaf(openInNewLeaf ? "tab" : false);
-  await leaf.openFile(file, { active: true, eState: { line: def.line } });
+  await leaf.openFile(file, { active: true });
   if (leaf.view instanceof import_obsidian.MarkdownView && leaf.view.getMode() === "source") {
-    const pos = { line: def.line, ch: 0 };
+    const pos = { line: def.line, ch: def.contentStart };
     leaf.view.editor.setCursor(pos);
     leaf.view.editor.scrollIntoView({ from: pos, to: pos }, true);
+  } else {
+    await leaf.openFile(file, { active: true, eState: { line: def.line } });
   }
 }
 function createDefinitionBadgeEl(id, priority) {
@@ -438,6 +433,7 @@ var ALL_FOLDERS = "__ALL__";
 class IssuesView extends import_obsidian2.ItemView {
   plugin;
   selectedFolder = ALL_FOLDERS;
+  currentFileOnly = false;
   statusFilter = "open";
   priorityFilter = "";
   sortMode = "id-desc";
@@ -469,6 +465,10 @@ class IssuesView extends import_obsidian2.ItemView {
     this.buildLayout();
     this.refresh();
     this.unsubscribe = this.plugin.index.onChange(() => this.refresh());
+    this.registerEvent(this.app.workspace.on("active-leaf-change", () => {
+      if (this.currentFileOnly)
+        this.renderList();
+    }));
   }
   async onClose() {
     this.unsubscribe?.();
@@ -489,6 +489,17 @@ class IssuesView extends import_obsidian2.ItemView {
     this.folderSelect.addEventListener("change", () => {
       this.selectedFolder = this.folderSelect.value;
       this.priorityFilter = "";
+      this.renderList();
+    });
+    const fileToggleBtn = folderRow.createEl("button", {
+      cls: "oi-status-pill oi-view-file-toggle",
+      attr: { "aria-label": "Filter to issues in the current file" },
+      text: "This file"
+    });
+    fileToggleBtn.addEventListener("click", () => {
+      this.currentFileOnly = !this.currentFileOnly;
+      fileToggleBtn.toggleClass("is-active", this.currentFileOnly);
+      this.folderSelect.disabled = this.currentFileOnly;
       this.renderList();
     });
     folderRow.createEl("button", {
@@ -523,6 +534,9 @@ class IssuesView extends import_obsidian2.ItemView {
       this.statusButtons.set(status, btn);
     }
     this.prioritySelect = filterRow.createEl("select", { cls: "dropdown oi-view-select-sm" });
+    this.prioritySelect.createEl("option", { value: "", text: "All priorities" });
+    for (const p of PRIORITIES)
+      this.prioritySelect.createEl("option", { value: p, text: p });
     this.prioritySelect.addEventListener("change", () => {
       this.priorityFilter = this.prioritySelect.value;
       this.renderList();
@@ -570,23 +584,6 @@ class IssuesView extends import_obsidian2.ItemView {
     }
     this.folderSelect.value = this.selectedFolder;
   }
-  syncPriorityOptions(issues) {
-    const seen = new Set;
-    for (const p of this.plugin.settings.priorities)
-      if (p.trim())
-        seen.add(p.trim());
-    for (const i of issues)
-      if (i.priority)
-        seen.add(i.priority);
-    this.prioritySelect.empty();
-    this.prioritySelect.createEl("option", { value: "", text: "All priorities" });
-    for (const label of seen)
-      this.prioritySelect.createEl("option", { value: label, text: label });
-    if (!Array.from(seen).some((s) => s.toLowerCase() === this.priorityFilter.toLowerCase())) {
-      this.priorityFilter = "";
-    }
-    this.prioritySelect.value = this.priorityFilter;
-  }
   renderList() {
     const trackers = this.plugin.settings.trackers;
     this.listEl.empty();
@@ -598,14 +595,16 @@ class IssuesView extends import_obsidian2.ItemView {
       });
       return;
     }
-    const raw = this.plugin.index.getIssuesForFolder(this.selectedFolder === ALL_FOLDERS ? undefined : this.selectedFolder);
-    this.syncPriorityOptions(raw);
+    let raw = this.plugin.index.getIssuesForFolder(this.currentFileOnly || this.selectedFolder === ALL_FOLDERS ? undefined : this.selectedFolder);
+    if (this.currentFileOnly) {
+      const activePath = this.app.workspace.getActiveFile()?.path;
+      raw = activePath ? raw.filter((i) => i.filePath === activePath) : [];
+    }
     const visible = filterAndSortIssues(raw, {
       status: this.statusFilter,
       priority: this.priorityFilter,
       search: this.searchQuery,
-      sort: this.sortMode,
-      priorityOrder: this.plugin.settings.priorities
+      sort: this.sortMode
     });
     const openCount = raw.filter((i) => !i.checked).length;
     this.summaryEl.setText(`Showing ${visible.length} of ${raw.length} (${openCount} open, ${raw.length - openCount} done)`);
@@ -613,7 +612,7 @@ class IssuesView extends import_obsidian2.ItemView {
       this.listEl.createDiv({ cls: "oi-view-empty", text: "No issues match the current filter." });
       return;
     }
-    const showPrefix = this.selectedFolder === ALL_FOLDERS && trackers.length > 1;
+    const showPrefix = !this.currentFileOnly && this.selectedFolder === ALL_FOLDERS && trackers.length > 1;
     let lastFile = "";
     for (const issue of visible) {
       if (this.sortMode === "file" && issue.filePath !== lastFile) {
@@ -731,7 +730,7 @@ function createLivePreviewExtension(index, getTrackers, callbacks, popover) {
         return;
       const pos = ranges[0].from;
       const line = state.doc.lineAt(pos);
-      const trigger = matchAutoMintTrigger(line.text, pos - line.from, callbacks.getPriorities());
+      const trigger = matchAutoMintTrigger(line.text, pos - line.from);
       if (!trigger || getFencedLineNumbers(state, line.number).has(line.number - 1))
         return;
       const mintedId = index.allocateNextId(tracker);
@@ -769,7 +768,7 @@ function createLivePreviewExtension(index, getTrackers, callbacks, popover) {
           const line = state.doc.line(ln);
           let exclude;
           if (fileTracker) {
-            const def = parseTaskDefinition(line.text, callbacks.getPriorities());
+            const def = parseTaskDefinition(line.text);
             if (def) {
               exclude = { start: def.tagStart, end: def.tagEnd };
               const absFrom = line.from + def.tagStart;
@@ -812,7 +811,7 @@ function createLivePreviewExtension(index, getTrackers, callbacks, popover) {
 
 // src/readingView.ts
 var SKIP_TAGS = new Set(["CODE", "PRE", "A", "SCRIPT", "STYLE"]);
-var DEF_BRACKET_RE = /\[#(\d+)([A-Za-z])?\]/;
+var DEF_BRACKET_RE = /\[#(\d+)([chml])?\]/i;
 function shouldSkip(el) {
   for (let cur = el;cur; cur = cur.parentElement) {
     if (SKIP_TAGS.has(cur.tagName) || cur.classList.contains("oi-issue-def") || cur.classList.contains("oi-issue-link")) {
@@ -831,14 +830,13 @@ function replaceTextMatch(node, start, end, replacement) {
     frag.appendChild(document.createTextNode(text.slice(end)));
   node.parentNode?.replaceChild(frag, node);
 }
-function createReadingViewPostProcessor(index, getTrackers, getPriorities, onNavigate, popover) {
+function createReadingViewPostProcessor(index, getTrackers, onNavigate, popover) {
   return (el, ctx) => {
     const trackers = getTrackers();
     if (trackers.length === 0)
       return;
     const fileTracker = ctx.sourcePath ? findTrackerForFile(ctx.sourcePath, trackers) : null;
     if (fileTracker) {
-      const priorities = getPriorities();
       for (const container of Array.from(el.querySelectorAll("li, li > p, h1, h2, h3, h4, h5, h6"))) {
         for (const node of Array.from(container.childNodes)) {
           if (node.nodeType !== Node.TEXT_NODE)
@@ -846,7 +844,7 @@ function createReadingViewPostProcessor(index, getTrackers, getPriorities, onNav
           const m = DEF_BRACKET_RE.exec(node.nodeValue || "");
           if (!m)
             continue;
-          replaceTextMatch(node, m.index, m.index + m[0].length, createDefinitionBadgeEl(Number.parseInt(m[1], 10), expandPriorityCode(m[2], priorities)));
+          replaceTextMatch(node, m.index, m.index + m[0].length, createDefinitionBadgeEl(Number.parseInt(m[1], 10), expandPriorityCode(m[2])));
           break;
         }
       }
@@ -962,10 +960,6 @@ class IssuesSettingTab extends import_obsidian4.PluginSettingTab {
     new import_obsidian4.Setting(containerEl).setName("Add tracked folder").setDesc("Pick a folder or enter a vault-relative path (e.g. Xurb).").addText((text) => text.setPlaceholder("Folder path").onChange((v) => newFolder = v)).addButton((btn) => btn.setButtonText("Browse...").onClick(() => {
       new FolderSuggestModal(this.app, (path) => void this.addTracker(path)).open();
     })).addButton((btn) => btn.setButtonText("Add").setCta().onClick(() => void this.addTracker(newFolder)));
-    new import_obsidian4.Setting(containerEl).setName("Priorities").setDesc("Comma-separated priorities. Typing [#m, [#h, [#l (case-insensitive) or [#] auto-mints the next ID.").addText((text) => text.setPlaceholder("High, Med, Low").setValue(this.plugin.settings.priorities.join(", ")).onChange(async (v) => {
-      this.plugin.settings.priorities = v.split(",").map((s) => s.trim()).filter(Boolean);
-      await this.plugin.saveSettings();
-    }));
   }
   async addTracker(rawFolder) {
     const folder = normalizeFolderPath(rawFolder);
@@ -990,16 +984,15 @@ class ObsidianIssuesPlugin extends import_obsidian5.Plugin {
   async onload() {
     await this.loadSettings();
     this.popover = new IssuePopoverManager;
-    this.index = new IssueIndex(this.app.vault, () => this.settings.trackers, () => this.settings.priorities);
+    this.index = new IssueIndex(this.app.vault, () => this.settings.trackers);
     const onNavigate = (def, newLeaf) => {
       navigateToIssue(this.app, def, newLeaf);
     };
     this.registerEditorExtension(createLivePreviewExtension(this.index, () => this.settings.trackers, {
-      getPriorities: () => this.settings.priorities,
       saveSettings: () => this.saveSettings(),
       onNavigate
     }, this.popover));
-    this.registerMarkdownPostProcessor(createReadingViewPostProcessor(this.index, () => this.settings.trackers, () => this.settings.priorities, onNavigate, this.popover));
+    this.registerMarkdownPostProcessor(createReadingViewPostProcessor(this.index, () => this.settings.trackers, onNavigate, this.popover));
     this.registerView(ISSUES_VIEW_TYPE, (leaf) => new IssuesView(leaf, this));
     this.addRibbonIcon("list-todo", "Open Issues view", () => void this.activateIssuesView());
     this.addCommand({
@@ -1072,8 +1065,7 @@ class ObsidianIssuesPlugin extends import_obsidian5.Plugin {
         folder: normalizeFolderPath(t.folder ?? ""),
         prefix: (t.prefix ?? "").trim(),
         nextId: Math.max(1, Number(t.nextId) || 1)
-      })),
-      priorities: Array.isArray(saved?.priorities) && saved.priorities.length > 0 ? saved.priorities : [...DEFAULT_SETTINGS.priorities]
+      }))
     };
   }
   async saveSettings() {

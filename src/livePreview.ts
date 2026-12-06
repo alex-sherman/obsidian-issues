@@ -79,7 +79,6 @@ function getFencedLineNumbers(state: EditorState, maxLine: number): Set<number> 
 }
 
 export interface LivePreviewCallbacks {
-  getPriorities: () => string[];
   saveSettings: () => Promise<void>;
   onNavigate: (def: IssueDefinition, newLeaf: boolean) => void;
 }
@@ -121,7 +120,7 @@ export function createLivePreviewExtension(
 
         const pos = ranges[0].from;
         const line = state.doc.lineAt(pos);
-        const trigger = matchAutoMintTrigger(line.text, pos - line.from, callbacks.getPriorities());
+        const trigger = matchAutoMintTrigger(line.text, pos - line.from);
         if (!trigger || getFencedLineNumbers(state, line.number).has(line.number - 1)) return;
 
         const mintedId = index.allocateNextId(tracker);
@@ -165,7 +164,7 @@ export function createLivePreviewExtension(
             let exclude: { start: number; end: number } | undefined;
 
             if (fileTracker) {
-              const def = parseTaskDefinition(line.text, callbacks.getPriorities());
+              const def = parseTaskDefinition(line.text);
               if (def) {
                 exclude = { start: def.tagStart, end: def.tagEnd };
                 const absFrom = line.from + def.tagStart;

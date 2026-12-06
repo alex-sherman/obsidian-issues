@@ -133,19 +133,6 @@ export class IssuesSettingTab extends PluginSettingTab {
       .addButton((btn) =>
         btn.setButtonText("Add").setCta().onClick(() => void this.addTracker(newFolder))
       );
-
-    new Setting(containerEl)
-      .setName("Priorities")
-      .setDesc("Comma-separated priorities. Typing [#m, [#h, [#l (case-insensitive) or [#] auto-mints the next ID.")
-      .addText((text) =>
-        text
-          .setPlaceholder("High, Med, Low")
-          .setValue(this.plugin.settings.priorities.join(", "))
-          .onChange(async (v) => {
-            this.plugin.settings.priorities = v.split(",").map((s) => s.trim()).filter(Boolean);
-            await this.plugin.saveSettings();
-          })
-      );
   }
 
   private async addTracker(rawFolder: string): Promise<void> {

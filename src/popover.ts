@@ -17,12 +17,14 @@ export async function navigateToIssue(
   }
 
   const leaf = app.workspace.getLeaf(openInNewLeaf ? "tab" : false);
-  await leaf.openFile(file, { active: true, eState: { line: def.line } });
+  await leaf.openFile(file, { active: true });
 
   if (leaf.view instanceof MarkdownView && leaf.view.getMode() === "source") {
-    const pos = { line: def.line, ch: 0 };
+    const pos = { line: def.line, ch: def.contentStart };
     leaf.view.editor.setCursor(pos);
     leaf.view.editor.scrollIntoView({ from: pos, to: pos }, true);
+  } else {
+    await leaf.openFile(file, { active: true, eState: { line: def.line } });
   }
 }
 
