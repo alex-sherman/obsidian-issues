@@ -2,7 +2,7 @@ import { ItemView, type WorkspaceLeaf } from "obsidian";
 import { filterAndSortIssues, type SortMode, type StatusFilter } from "./index";
 import type ObsidianIssuesPlugin from "./main";
 import { findTrackerForFile, normalizeFolderPath, PRIORITIES } from "./parser";
-import { navigateToIssue, priorityClassName } from "./popover";
+import { createIssueCardEl, navigateToIssue } from "./popover";
 
 export const ISSUES_VIEW_TYPE = "obsidian-issues-view";
 const ALL_FOLDERS = "__ALL__";
@@ -232,6 +232,9 @@ export class IssuesView extends ItemView {
     }
 
     const showPrefix = !this.currentFileOnly && this.selectedFolder === ALL_FOLDERS && trackers.length > 1;
+    const onNavigate = (def: Parameters<typeof navigateToIssue>[1], newLeaf: boolean) => {
+      void navigateToIssue(this.app, def, newLeaf);
+    };
     let lastFile = "";
 
     for (const issue of visible) {
@@ -240,31 +243,8 @@ export class IssuesView extends ItemView {
         this.listEl.createDiv({ cls: "oi-view-group-header", text: issue.filePath });
       }
 
-      const row = this.listEl.createDiv({ cls: `oi-view-item${issue.checked ? " is-checked" : ""}` });
-      row.createSpan({ cls: "oi-view-bullet", text: issue.checked ? "✓" : "•" });
-
-      const body = row.createDiv({ cls: "oi-view-item-body" });
-      const top = body.createDiv({ cls: "oi-view-item-top" });
-      top.createSpan({ cls: "oi-view-item-id", text: showPrefix ? `${issue.prefix}#${issue.id}` : `#${issue.id}` });
-      if (issue.priority) {
-        top.createSpan({ cls: `oi-issue-priority ${priorityClassName(issue.priority)}`, text: issue.priority });
-      }
-
-      const fileName = issue.filePath.split("/").pop() || issue.filePath;
-      top.createSpan({
-        cls: "oi-view-item-file",
-        text: `${fileName}:${issue.line + 1}`,
-        attr: { title: `${issue.filePath}:${issue.line + 1}` },
-      });
-      body.createDiv({ cls: "oi-view-item-title", text: issue.title || "(untitled issue)" });
-
-      row.addEventListener("click", (e) => void navigateToIssue(this.app, issue, e.ctrlKey || e.metaKey));
-      row.addEventListener("mousedown", (e) => {
-        if (e.button === 1) {
-          e.preventDefault();
-          void navigateToIssue(this.app, issue, true);
-        }
-      });
+      const label = showPrefix ? `${issue.prefix}#${issue.id}` : `#${issue.id}`;
+      this.listEl.appendChild(createIssueCardEl(label, issue, onNavigate));
     }
   }
 }

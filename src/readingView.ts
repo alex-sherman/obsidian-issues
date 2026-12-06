@@ -10,6 +10,7 @@ import {
 } from "./parser";
 import {
   createDefinitionBadgeEl,
+  createIssueCardEl,
   createReferenceLinkEl,
   type IssuePopoverManager,
 } from "./popover";
@@ -19,7 +20,12 @@ const DEF_BRACKET_RE = /\[#(\d+)([chml])?\]/i;
 
 function shouldSkip(el: HTMLElement | null): boolean {
   for (let cur = el; cur; cur = cur.parentElement) {
-    if (SKIP_TAGS.has(cur.tagName) || cur.classList.contains("oi-issue-def") || cur.classList.contains("oi-issue-link")) {
+    if (
+      SKIP_TAGS.has(cur.tagName) ||
+      cur.classList.contains("oi-issue-def") ||
+      cur.classList.contains("oi-issue-link") ||
+      cur.classList.contains("oi-issue-card")
+    ) {
       return true;
     }
   }
@@ -81,8 +87,11 @@ export function createReadingViewPostProcessor(
       let cursor = 0;
       for (const ref of refs) {
         if (ref.start > cursor) frag.appendChild(document.createTextNode(text.slice(cursor, ref.start)));
+        const target = index.resolve(ref.id, ctx.sourcePath, ref.prefix);
         frag.appendChild(
-          createReferenceLinkEl(ref.raw, index.resolve(ref.id, ctx.sourcePath, ref.prefix), onNavigate, popover)
+          ref.embed
+            ? createIssueCardEl(ref.raw, target, onNavigate)
+            : createReferenceLinkEl(ref.raw, target, onNavigate, popover)
         );
         cursor = ref.end;
       }

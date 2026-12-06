@@ -5,12 +5,11 @@ Per-folder issue IDs with monotonic minting, cross-folder linking, hover preview
 ## Features
 
 - **Per-Folder Trackers:** Configure tracked root folders in **Settings → Obsidian Issues**, each with its own prefix and monotonically increasing counter (auto-seeded from the highest existing `#ID` in that folder).
-- **Compact Bracket Tags:** Task items, bullet items, and headings with `[#1234]` or `[#1234m]` (case-insensitive priority: `c` = Critical, `h` = High, `m` = Med, `l` = Low) render as clean badges in **Live Preview** and **Reading View**.
+- **Compact Bracket Tags:** Task items, bullet items, and headings with `[#1234]` or `[#1234m]` (case-insensitive priority: `C`, `H`, `M`, `L`) render as clean badges in **Live Preview** and **Reading View**.
 - **Auto-Mint on Type:** Inside a tracked folder, typing `[#c`, `[#h`, `[#m`, `[#l`, or `[#]` immediately mints the next issue ID (`[#1575m]` / `[#1575]`).
-- **Local & Cross-Folder Links:**
-  - Inside a tracked folder: `#1104` renders as a clickable link jumping directly to that line.
-  - Anywhere in the vault: `Prefix#1104` (e.g., `Xurb#1104`, case-insensitive) links across folders.
-  - Hovering any link shows a preview popover with status, priority, title, and file location.
+- **Local & Cross-Folder Links & Cards:**
+  - Inside a tracked folder: `#1104` renders as a clickable link with a hover preview; `!#1104` embeds an inline issue card.
+  - Anywhere in the vault: `Prefix#1104` (link) and `!Prefix#1104` (card) resolve across folders (case-insensitive).
 - **Issues View:** Open via the checklist ribbon icon or **Open Issues view** command to browse, filter (`Open` / `Done` / `All`, priority, search), sort (`Newest #`, `Oldest #`, `Priority`, `By file`), and jump directly to issues.
 
 ## Build & Test

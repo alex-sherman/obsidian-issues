@@ -14,18 +14,18 @@ describe("parseTaskDefinition", () => {
   test("parses bracket shorthand tags case-insensitively on checkboxes, bullets, and headings", () => {
     const d1 = parseTaskDefinition("- [ ] Prone — allow players to crawl [#1150m]");
     expect(d1?.id).toBe(1150);
-    expect(d1?.priority).toBe("Med");
+    expect(d1?.priority).toBe("M");
     expect(d1?.checked).toBe(false);
     expect(d1?.title).toBe("Prone — allow players to crawl");
 
     const d2 = parseTaskDefinition("- [x] Crash on exit [#1500H]");
     expect(d2?.id).toBe(1500);
-    expect(d2?.priority).toBe("High");
+    expect(d2?.priority).toBe("H");
     expect(d2?.checked).toBe(true);
 
     const d3 = parseTaskDefinition("- **Group joining broken** [#1102L]");
     expect(d3?.id).toBe(1102);
-    expect(d3?.priority).toBe("Low");
+    expect(d3?.priority).toBe("L");
     expect(d3?.title).toBe("Group joining broken");
 
     const d4 = parseTaskDefinition("- [ ] Simple task [#99]");
@@ -34,7 +34,7 @@ describe("parseTaskDefinition", () => {
 
     const d5 = parseTaskDefinition("### Major refactor [#42c]");
     expect(d5?.id).toBe(42);
-    expect(d5?.priority).toBe("Critical");
+    expect(d5?.priority).toBe("C");
   });
 
   test("ignores non-bracket formats, unknown priority letters, markdown links, inline code, and plain prose", () => {
@@ -48,14 +48,16 @@ describe("parseTaskDefinition", () => {
 });
 
 describe("findIssueReferences", () => {
-  test("finds local and cross-folder references while excluding own definition tag", () => {
-    const line = "- [ ] Fix audio — blocked by #1104 and FaffGames#22 [#1580m]";
+  test("finds local, cross-folder, and card embed references while excluding own definition tag", () => {
+    const line = "- [ ] Fix audio — blocked by #1104, !#1316, FaffGames#22, !Xurb#99 [#1580m]";
     const def = parseTaskDefinition(line)!;
     const refs = findIssueReferences(line, { start: def.tagStart, end: def.tagEnd });
 
-    expect(refs.map((r) => ({ raw: r.raw, prefix: r.prefix, id: r.id }))).toEqual([
-      { raw: "#1104", prefix: undefined, id: 1104 },
-      { raw: "FaffGames#22", prefix: "FaffGames", id: 22 },
+    expect(refs.map((r) => ({ raw: r.raw, prefix: r.prefix, id: r.id, embed: r.embed }))).toEqual([
+      { raw: "#1104", prefix: undefined, id: 1104, embed: false },
+      { raw: "!#1316", prefix: undefined, id: 1316, embed: true },
+      { raw: "FaffGames#22", prefix: "FaffGames", id: 22, embed: false },
+      { raw: "!Xurb#99", prefix: "Xurb", id: 99, embed: true },
     ]);
   });
 
@@ -146,7 +148,7 @@ describe("IssueIndex & filterAndSortIssues", () => {
     const local = index.resolve(1316, "Xurb/Notes.md");
     expect(local?.filePath).toBe("Xurb/Backlog.md");
     expect(local?.line).toBe(0);
-    expect(local?.priority).toBe("Low");
+    expect(local?.priority).toBe("L");
 
     const cross = index.resolve(1574, "Alex/TODO.md", "xurb");
     expect(cross?.filePath).toBe("Xurb/Backlog.md");

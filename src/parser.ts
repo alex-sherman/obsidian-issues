@@ -12,15 +12,8 @@ export const DEFAULT_SETTINGS: IssuesPluginSettings = {
   trackers: [],
 };
 
-export const PRIORITIES = ["Critical", "High", "Med", "Low"] as const;
+export const PRIORITIES = ["C", "H", "M", "L"] as const;
 export type Priority = (typeof PRIORITIES)[number];
-
-const PRIORITY_BY_CODE: Record<string, Priority> = {
-  c: "Critical",
-  h: "High",
-  m: "Med",
-  l: "Low",
-};
 
 export interface IssueDefinition {
   trackerFolder: string;
@@ -40,6 +33,7 @@ export interface IssueReferenceMatch {
   raw: string;
   prefix?: string;
   id: number;
+  embed: boolean;
   start: number;
   end: number;
 }
@@ -64,12 +58,12 @@ const TASK_LINE_RE = /^(\s*(?:[-*+]|\d+\.)\s+\[([ xX])\]\s+)(.*)$/;
 const BULLET_LINE_RE = /^(\s*(?:[-*+]|\d+\.)\s+)(.*)$/;
 const HEADING_LINE_RE = /^(\s*#{1,6}\s+)(.*)$/;
 const BRACKET_TAG_RE = /\[#(\d+)([chml])?\](?!\()/gi;
-const ISSUE_REF_RE = /(?:^|[^\w/#&])(?:([A-Za-z][A-Za-z0-9_-]*)#(\d+)|#(\d+))(?![\w#])/g;
+const ISSUE_REF_RE = /(?:^|[^\w/#&!])(!)?(?:([A-Za-z][A-Za-z0-9_-]*)#(\d+)|#(\d+))(?![\w#])/g;
 const IGNORED_SPAN_RE = /`+[^`]*`+|\[[^\]]*\]\([^)\s]+\)|https?:\/\/\S+/g;
 const FENCE_RE = /^\s*(`{3,}|~{3,})/;
 
 export function expandPriorityCode(code: string | undefined): Priority | undefined {
-  return code ? PRIORITY_BY_CODE[code.toLowerCase()] : undefined;
+  return code ? (code.toUpperCase() as Priority) : undefined;
 }
 
 export function normalizeFolderPath(folder: string): string {
@@ -192,9 +186,10 @@ export function findIssueReferences(
   ISSUE_REF_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = ISSUE_REF_RE.exec(line)) !== null) {
-    const prefix = m[1] || undefined;
-    const idStr = m[2] || m[3];
-    const raw = prefix ? `${prefix}#${idStr}` : `#${idStr}`;
+    const embed = Boolean(m[1]);
+    const prefix = m[2] || undefined;
+    const idStr = m[3] || m[4];
+    const raw = `${embed ? "!" : ""}${prefix ? `${prefix}#` : "#"}${idStr}`;
     const start = m.index + (m[0].length - raw.length);
     const end = start + raw.length;
 
@@ -202,7 +197,7 @@ export function findIssueReferences(
     if (excludeRange && start < excludeRange.end && end > excludeRange.start) continue;
 
     const id = Number.parseInt(idStr, 10);
-    if (Number.isFinite(id)) results.push({ raw, prefix, id, start, end });
+    if (Number.isFinite(id)) results.push({ raw, prefix, id, embed, start, end });
   }
   return results;
 }

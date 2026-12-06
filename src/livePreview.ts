@@ -14,6 +14,7 @@ import {
 } from "./parser";
 import {
   createDefinitionBadgeEl,
+  createIssueCardEl,
   createReferenceLinkEl,
   type IssuePopoverManager,
 } from "./popover";
@@ -39,6 +40,7 @@ class IssueDefWidget extends WidgetType {
 class IssueLinkWidget extends WidgetType {
   constructor(
     private label: string,
+    private embed: boolean,
     private def: IssueDefinition | null,
     private onNavigate: (def: IssueDefinition, newLeaf: boolean) => void,
     private popover: IssuePopoverManager
@@ -49,6 +51,7 @@ class IssueLinkWidget extends WidgetType {
     return (
       other instanceof IssueLinkWidget &&
       other.label === this.label &&
+      other.embed === this.embed &&
       other.def?.filePath === this.def?.filePath &&
       other.def?.line === this.def?.line &&
       other.def?.checked === this.def?.checked &&
@@ -57,7 +60,9 @@ class IssueLinkWidget extends WidgetType {
     );
   }
   toDOM(): HTMLElement {
-    return createReferenceLinkEl(this.label, this.def, this.onNavigate, this.popover);
+    return this.embed
+      ? createIssueCardEl(this.label, this.def, this.onNavigate)
+      : createReferenceLinkEl(this.label, this.def, this.onNavigate, this.popover);
   }
   ignoreEvent(): boolean {
     return true;
@@ -190,7 +195,7 @@ export function createLivePreviewExtension(
                 from: absFrom,
                 to: absTo,
                 deco: Decoration.replace({
-                  widget: new IssueLinkWidget(ref.raw, target, callbacks.onNavigate, popover),
+                  widget: new IssueLinkWidget(ref.raw, ref.embed, target, callbacks.onNavigate, popover),
                 }),
               });
             }

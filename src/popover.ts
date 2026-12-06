@@ -31,6 +31,7 @@ export async function navigateToIssue(
 export function createDefinitionBadgeEl(id: number, priority?: string): HTMLElement {
   const badge = document.createElement("span");
   badge.className = "oi-issue-def";
+  badge.createSpan({ cls: "oi-issue-card-id", text: `#${id}` });
   if (priority) {
     const prioEl = badge.createSpan({
       cls: `oi-issue-priority ${priorityClassName(priority)}`,
@@ -38,7 +39,6 @@ export function createDefinitionBadgeEl(id: number, priority?: string): HTMLElem
     });
     badge.appendChild(prioEl);
   }
-  badge.createSpan({ cls: "oi-issue-def-id", text: `#${id}` });
   return badge;
 }
 
@@ -80,38 +80,87 @@ export function createReferenceLinkEl(
   return link;
 }
 
+export function createIssueCardEl(
+  label: string,
+  def: IssueDefinition | null,
+  onNavigate: (def: IssueDefinition, newLeaf: boolean) => void
+): HTMLElement {
+  const card = document.createElement("span");
+  card.className = "oi-issue-card";
+
+  if (!def) {
+    card.classList.add("is-unresolved");
+    card.createSpan({ cls: "oi-issue-card-id", text: label });
+    card.createSpan({ cls: "oi-issue-card-missing", text: "Issue not found" });
+    return card;
+  }
+
+  if (def.checked) card.classList.add("is-checked");
+  if (def.priority) card.classList.add(priorityClassName(def.priority));
+
+  const left = card.createSpan({ cls: "oi-issue-card-left" });
+  const top = left.createSpan({ cls: "oi-issue-card-top" });
+  top.createSpan({ cls: "oi-issue-card-status", text: def.checked ? "✓" : "○" });
+  top.createSpan({
+    cls: "oi-issue-card-id",
+    text: label.startsWith("!") ? label.slice(1) : label,
+  });
+  if (def.priority) {
+    top.createSpan({
+      cls: `oi-issue-priority ${priorityClassName(def.priority)}`,
+      text: def.priority,
+    });
+  }
+
+  const fileName = (def.filePath.split("/").pop() || def.filePath).replace(/\.md$/i, "");
+  left.createSpan({
+    cls: "oi-issue-card-meta",
+    text: fileName,
+    attr: { title: def.filePath },
+  });
+
+  const titleText = def.title || "(untitled issue)";
+  card.createSpan({
+    cls: "oi-issue-card-title",
+    text: titleText,
+    attr: { title: titleText },
+  });
+
+  card.addEventListener("mousedown", (e) => {
+    if (e.button === 1) {
+      e.preventDefault();
+      e.stopPropagation();
+      onNavigate(def, true);
+    }
+  });
+  card.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onNavigate(def, e.ctrlKey || e.metaKey);
+  });
+
+  return card;
+}
+
 export class IssuePopoverManager {
   private el: HTMLElement | null = null;
 
   show(anchor: HTMLElement, def: IssueDefinition): void {
     this.hide();
-    const pop = document.body.createDiv({ cls: "oi-popover" });
-    const header = pop.createDiv({ cls: "oi-popover-header" });
-    header.createSpan({ cls: "oi-popover-id", text: `${def.prefix}#${def.id}` });
-    if (def.priority) {
-      header.createSpan({
-        cls: `oi-issue-priority ${priorityClassName(def.priority)}`,
-        text: def.priority,
-      });
-    }
-    header.createSpan({
-      cls: `oi-popover-status${def.checked ? " is-checked" : ""}`,
-      text: def.checked ? "Done" : "Open",
-    });
-
-    pop.createDiv({ cls: "oi-popover-title", text: def.title || "(untitled issue)" });
-    pop.createDiv({ cls: "oi-popover-meta", text: `${def.filePath}:${def.line + 1}` });
-    this.el = pop;
+    const card = createIssueCardEl(`#${def.id}`, def, () => {});
+    card.classList.add("oi-popover");
+    document.body.appendChild(card);
+    this.el = card;
 
     const rect = anchor.getBoundingClientRect();
-    const popRect = pop.getBoundingClientRect();
+    const popRect = card.getBoundingClientRect();
     const left = Math.max(8, Math.min(rect.left, window.innerWidth - popRect.width - 8));
     const top =
       rect.bottom + 6 + popRect.height > window.innerHeight - 8
         ? Math.max(8, rect.top - popRect.height - 6)
         : rect.bottom + 6;
-    pop.style.left = `${left}px`;
-    pop.style.top = `${top}px`;
+    card.style.left = `${left}px`;
+    card.style.top = `${top}px`;
   }
 
   hide(): void {
