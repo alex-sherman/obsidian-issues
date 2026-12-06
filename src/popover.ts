@@ -1,27 +1,42 @@
-import type { IssueDefinition } from "./types";
+import { MarkdownView, Notice, TFile, type App } from "obsidian";
+import type { IssueDefinition } from "./parser";
 
 export function priorityClassName(priority: string): string {
-  const firstToken = priority.split(",")[0] ?? priority;
-  const slug = firstToken.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "");
-  return `oi-priority-${slug}`;
+  return `oi-priority-${priority.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "")}`;
+}
+
+export async function navigateToIssue(
+  app: App,
+  def: IssueDefinition,
+  openInNewLeaf = false
+): Promise<void> {
+  const file = app.vault.getAbstractFileByPath(def.filePath);
+  if (!(file instanceof TFile)) {
+    new Notice(`Issue #${def.id} file not found: ${def.filePath}`);
+    return;
+  }
+
+  const leaf = app.workspace.getLeaf(openInNewLeaf ? "tab" : false);
+  await leaf.openFile(file, { active: true, eState: { line: def.line } });
+
+  if (leaf.view instanceof MarkdownView && leaf.view.getMode() === "source") {
+    const pos = { line: def.line, ch: 0 };
+    leaf.view.editor.setCursor(pos);
+    leaf.view.editor.scrollIntoView({ from: pos, to: pos }, true);
+  }
 }
 
 export function createDefinitionBadgeEl(id: number, priority?: string): HTMLElement {
   const badge = document.createElement("span");
   badge.className = "oi-issue-def";
-
   if (priority) {
-    const prioEl = document.createElement("span");
-    prioEl.className = `oi-issue-priority ${priorityClassName(priority)}`;
-    prioEl.textContent = priority;
+    const prioEl = badge.createSpan({
+      cls: `oi-issue-priority ${priorityClassName(priority)}`,
+      text: priority,
+    });
     badge.appendChild(prioEl);
   }
-
-  const idEl = document.createElement("span");
-  idEl.className = "oi-issue-def-id";
-  idEl.textContent = `#${id}`;
-  badge.appendChild(idEl);
-
+  badge.createSpan({ cls: "oi-issue-def-id", text: `#${id}` });
   return badge;
 }
 
@@ -41,9 +56,7 @@ export function createReferenceLinkEl(
     return link;
   }
 
-  if (def.checked) {
-    link.classList.add("is-checked");
-  }
+  if (def.checked) link.classList.add("is-checked");
 
   link.addEventListener("mouseenter", () => popover.show(link, def));
   link.addEventListener("mouseleave", () => popover.hide());
@@ -70,75 +83,37 @@ export class IssuePopoverManager {
 
   show(anchor: HTMLElement, def: IssueDefinition): void {
     this.hide();
-
-    const pop = document.createElement("div");
-    pop.className = "oi-popover";
-
-    const header = document.createElement("div");
-    header.className = "oi-popover-header";
-
-    const idSpan = document.createElement("span");
-    idSpan.className = "oi-popover-id";
-    idSpan.textContent = `${def.prefix}#${def.id}`;
-    header.appendChild(idSpan);
-
+    const pop = document.body.createDiv({ cls: "oi-popover" });
+    const header = pop.createDiv({ cls: "oi-popover-header" });
+    header.createSpan({ cls: "oi-popover-id", text: `${def.prefix}#${def.id}` });
     if (def.priority) {
-      const prioSpan = document.createElement("span");
-      prioSpan.className = `oi-issue-priority ${priorityClassName(def.priority)}`;
-      prioSpan.textContent = def.priority;
-      header.appendChild(prioSpan);
+      header.createSpan({
+        cls: `oi-issue-priority ${priorityClassName(def.priority)}`,
+        text: def.priority,
+      });
     }
+    header.createSpan({
+      cls: `oi-popover-status${def.checked ? " is-checked" : ""}`,
+      text: def.checked ? "Done" : "Open",
+    });
 
-    const statusSpan = document.createElement("span");
-    statusSpan.className = `oi-popover-status${def.checked ? " is-checked" : ""}`;
-    statusSpan.textContent = def.checked ? "Done" : "Open";
-    header.appendChild(statusSpan);
-
-    pop.appendChild(header);
-
-    const title = document.createElement("div");
-    title.className = "oi-popover-title";
-    title.textContent = def.title || "(untitled issue)";
-    pop.appendChild(title);
-
-    const meta = document.createElement("div");
-    meta.className = "oi-popover-meta";
-    meta.textContent = `${def.filePath}:${def.line + 1}`;
-    pop.appendChild(meta);
-
-    document.body.appendChild(pop);
+    pop.createDiv({ cls: "oi-popover-title", text: def.title || "(untitled issue)" });
+    pop.createDiv({ cls: "oi-popover-meta", text: `${def.filePath}:${def.line + 1}` });
     this.el = pop;
 
-    this.position(anchor, pop);
-  }
-
-  private position(anchor: HTMLElement, pop: HTMLElement): void {
     const rect = anchor.getBoundingClientRect();
     const popRect = pop.getBoundingClientRect();
-    const margin = 8;
-
-    let left = rect.left;
-    if (left + popRect.width > window.innerWidth - margin) {
-      left = Math.max(margin, window.innerWidth - popRect.width - margin);
-    }
-
-    let top = rect.bottom + 6;
-    if (top + popRect.height > window.innerHeight - margin) {
-      top = Math.max(margin, rect.top - popRect.height - 6);
-    }
-
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - popRect.width - 8));
+    const top =
+      rect.bottom + 6 + popRect.height > window.innerHeight - 8
+        ? Math.max(8, rect.top - popRect.height - 6)
+        : rect.bottom + 6;
     pop.style.left = `${left}px`;
     pop.style.top = `${top}px`;
   }
 
   hide(): void {
-    if (this.el) {
-      this.el.remove();
-      this.el = null;
-    }
-  }
-
-  destroy(): void {
-    this.hide();
+    this.el?.remove();
+    this.el = null;
   }
 }

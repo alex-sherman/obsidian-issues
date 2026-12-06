@@ -295,11 +295,6 @@
   opacity: 0.6;
 }
 
-.oi-view-checkbox {
-  margin-top: 3px;
-  flex-shrink: 0;
-}
-
 .oi-view-bullet {
   width: 14px;
   text-align: center;
