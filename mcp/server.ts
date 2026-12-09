@@ -26,10 +26,12 @@ function parseArgs(argv: string[]): { vaultPath: string; project: string; vaultN
 
 const store = new ProjectIssueStore(parseArgs(process.argv.slice(2)));
 
+const LINK_RULE = `Always link ${store.prefix} issues in responses as [${store.prefix}#<id>](${store.formatUri(123).replace("123", "<id>")}).`;
+
 const TOOLS = [
   {
     name: "issues_list",
-    description: `List or search Obsidian issues in project "${store.prefix}". Returns clickable obsidian://issue links.`,
+    description: `List or search Obsidian issues in project "${store.prefix}". ${LINK_RULE}`,
     inputSchema: {
       type: "object",
       properties: {
@@ -44,7 +46,7 @@ const TOOLS = [
   },
   {
     name: "issues_get",
-    description: `Get full details (including sub-bullets) and an obsidian://issue link for a single issue in "${store.prefix}".`,
+    description: `Get full details (including section body / sub-bullets) for a single issue in "${store.prefix}". ${LINK_RULE}`,
     inputSchema: {
       type: "object",
       required: ["id"],
@@ -55,7 +57,7 @@ const TOOLS = [
   },
   {
     name: "issues_create",
-    description: `Mint the next monotonic issue ID and append a new issue to a markdown file in "${store.prefix}".`,
+    description: `Mint the next monotonic issue ID and append a new issue to a markdown file in "${store.prefix}". ${LINK_RULE}`,
     inputSchema: {
       type: "object",
       required: ["file", "title"],
@@ -70,7 +72,7 @@ const TOOLS = [
   },
   {
     name: "issues_update",
-    description: `Update an issue's title, priority (C/H/M/L or "" to clear), and/or completion state ([ ] / [x]) in "${store.prefix}".`,
+    description: `Update an issue's title, priority (C/H/M/L or "" to clear), and/or completion state in "${store.prefix}". ${LINK_RULE}`,
     inputSchema: {
       type: "object",
       required: ["id"],
@@ -82,7 +84,7 @@ const TOOLS = [
           enum: ["C", "H", "M", "L", ""],
           description: 'New priority ("C", "H", "M", "L", or "" to remove priority).',
         },
-        checked: { type: "boolean", description: "Completion state for checkbox issues (true = done, false = open)." },
+        checked: { type: "boolean", description: "Completion state (true = done, false = open)." },
       },
     },
   },
@@ -90,8 +92,8 @@ const TOOLS = [
 
 const INSTRUCTIONS = [
   `This MCP server exposes Obsidian issues strictly for project "${store.prefix}" (vault "${store.vaultName}").`,
-  `Issues in markdown use bracket tags like [c#123] (Critical), [h#123] (High), [m#123] (Med), [l#123] (Low), or [#123].`,
-  `Whenever you reference an issue in conversation, ALWAYS format it as the clickable link returned by these tools, including the project prefix: [${store.prefix}#123](${store.formatUri(123)}).`,
+  `Issues in markdown use bracket tags like [c#123], [h#123], [m#123], [l#123], [#123] (or [x#123]/[xm#123] when checked).`,
+  LINK_RULE,
 ].join(" ");
 
 function send(msg: Record<string, unknown>): void {
