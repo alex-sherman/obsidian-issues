@@ -15,8 +15,9 @@ export type StatusFilter = "open" | "done" | "all";
 export type SortMode = "id-desc" | "id-asc" | "priority" | "file";
 
 export interface IssueQueryOptions {
-  status: StatusFilter;
-  priority: string;
+  statuses?: ReadonlySet<"open" | "done">;
+  kinds?: ReadonlySet<string>;
+  priorities?: ReadonlySet<string>;
   search: string;
   sort: SortMode;
 }
@@ -26,7 +27,6 @@ export function filterAndSortIssues(
   opts: IssueQueryOptions
 ): IssueDefinition[] {
   const q = opts.search.trim().toLowerCase();
-  const prio = opts.priority.trim().toLowerCase();
   const rank = (p?: string) => {
     const idx = p ? PRIORITIES.findIndex((o) => o.toLowerCase() === p.toLowerCase()) : -1;
     return idx === -1 ? PRIORITIES.length : idx;
@@ -34,11 +34,18 @@ export function filterAndSortIssues(
 
   return issues
     .filter((issue) => {
-      if (opts.status === "open" && issue.checked) return false;
-      if (opts.status === "done" && !issue.checked) return false;
-      if (prio && (issue.priority ?? "").trim().toLowerCase() !== prio) return false;
+      if (opts.statuses && opts.statuses.size > 0) {
+        const st = issue.checked ? "done" : "open";
+        if (!opts.statuses.has(st)) return false;
+      }
+      if (opts.priorities && opts.priorities.size > 0) {
+        if (!issue.priority || !opts.priorities.has(issue.priority.toUpperCase())) return false;
+      }
+      if (opts.kinds && opts.kinds.size > 0) {
+        if (!issue.kind || !opts.kinds.has(issue.kind.toUpperCase())) return false;
+      }
       if (q) {
-        const hay = `${issue.prefix}#${issue.id} #${issue.id} ${issue.priority ?? ""} ${issue.title} ${issue.filePath}`.toLowerCase();
+        const hay = `${issue.prefix}#${issue.id} #${issue.id} ${issue.kind ?? ""} ${issue.priority ?? ""} ${issue.title} ${issue.filePath}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;

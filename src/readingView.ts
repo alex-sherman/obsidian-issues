@@ -1,15 +1,15 @@
 import type { MarkdownPostProcessor } from "obsidian";
 import type ObsidianIssuesPlugin from "./main";
 import {
-  expandPriorityCode,
   findIssueReferences,
   findTrackerByPrefix,
   findTrackerForFile,
+  parseTagFlags,
 } from "./parser";
 import { createDefinitionBadgeEl } from "./popover";
 
 const SKIP_SELECTOR = "code, pre, a, script, style, .oi-issue-def, .oi-issue-link, .oi-issue-card";
-const DEF_BRACKET_RE = /\[(x)?([chml])?(x)?#(\d+)\]/i;
+const DEF_BRACKET_RE = /\[([xchmlbf]{0,3})#(\d+)\]/i;
 
 export function createReadingViewPostProcessor(plugin: ObsidianIssuesPlugin): MarkdownPostProcessor {
   return (el, ctx) => {
@@ -25,15 +25,17 @@ export function createReadingViewPostProcessor(plugin: ObsidianIssuesPlugin): Ma
           const text = node.nodeValue || "";
           const m = DEF_BRACKET_RE.exec(text);
           if (!m) continue;
+          const flags = parseTagFlags(m[1] ?? "");
+          if (!flags) continue;
 
           const liChecked = Boolean(
             container.closest("li")?.querySelector(":scope > input.task-list-item-checkbox:checked")
           );
-          const checked = Boolean(m[1] || m[3]) || liChecked;
+          const checked = flags.checked || liChecked;
           const frag = document.createDocumentFragment();
           if (m.index > 0) frag.appendChild(document.createTextNode(text.slice(0, m.index)));
           frag.appendChild(
-            createDefinitionBadgeEl(Number.parseInt(m[4], 10), expandPriorityCode(m[2]), checked)
+            createDefinitionBadgeEl(Number.parseInt(m[2], 10), flags.priority, checked, flags.kind)
           );
           if (m.index + m[0].length < text.length) {
             frag.appendChild(document.createTextNode(text.slice(m.index + m[0].length)));

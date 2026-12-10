@@ -3,14 +3,18 @@ import { basename, join, relative, resolve, sep } from "node:path";
 import { filterAndSortIssues, type SortMode, type StatusFilter } from "../src/index";
 import {
   defaultPrefixForFolder,
+  expandKindCode,
   expandPriorityCode,
   extractSectionBody,
+  formatIssueTag,
   getFencedLines,
   normalizeFolderPath,
   parseTaskDefinition,
   setIssueCheckedOnLine,
   type IssueDefinition,
+  type IssueKind,
   type IssuesPluginSettings,
+  type Priority,
   type TrackerConfig,
 } from "../src/parser";
 
@@ -23,7 +27,8 @@ export interface ProjectStoreOptions {
 export interface IssueRecord {
   ref: string;
   id: number;
-  priority?: string;
+  kind?: IssueKind;
+  priority?: Priority;
   checked: boolean;
   hasCheckbox: boolean;
   title: string;
@@ -121,6 +126,7 @@ export class ProjectIssueStore {
     return {
       ref: `${this.prefix}#${def.id}`,
       id: def.id,
+      kind: def.kind,
       priority: def.priority,
       checked: def.checked,
       hasCheckbox: def.hasCheckbox,
@@ -184,6 +190,7 @@ export class ProjectIssueStore {
 
   listIssues(opts?: {
     status?: StatusFilter;
+    kind?: string;
     priority?: string;
     search?: string;
     file?: string;
@@ -196,9 +203,11 @@ export class ProjectIssueStore {
       defs = defs.filter((d) => d.filePath.toLowerCase().includes(target));
     }
 
+    const status = opts?.status ?? "all";
     const filtered = filterAndSortIssues(defs, {
-      status: opts?.status ?? "all",
-      priority: opts?.priority ?? "",
+      statuses: status === "all" ? undefined : new Set([status]),
+      kinds: opts?.kind?.trim() ? new Set([opts.kind.trim().toUpperCase()]) : undefined,
+      priorities: opts?.priority?.trim() ? new Set([opts.priority.trim().toUpperCase()]) : undefined,
       search: opts?.search ?? "",
       sort: opts?.sort ?? "id-desc",
     });
@@ -240,6 +249,7 @@ export class ProjectIssueStore {
   createIssue(opts: {
     file: string;
     title: string;
+    kind?: string;
     priority?: string;
     section?: string;
     checkbox?: boolean;
@@ -247,14 +257,19 @@ export class ProjectIssueStore {
     const title = opts.title.trim();
     if (!title) throw new Error("Issue title cannot be empty.");
 
-    const prioCode = opts.priority?.trim().toLowerCase() ?? "";
-    if (prioCode && !expandPriorityCode(prioCode)) {
+    const kind = opts.kind?.trim() ? expandKindCode(opts.kind) : undefined;
+    if (opts.kind?.trim() && !kind) {
+      throw new Error(`Invalid kind "${opts.kind}". Use B (bug) or F (feature).`);
+    }
+
+    const priority = opts.priority?.trim() ? expandPriorityCode(opts.priority) : undefined;
+    if (opts.priority?.trim() && !priority) {
       throw new Error(`Invalid priority "${opts.priority}". Use C, H, M, or L.`);
     }
 
     const absPath = this.resolveProjectFile(opts.file);
     const id = this.allocateAndPersistNextId();
-    const tag = `[${prioCode}#${id}]`;
+    const tag = formatIssueTag(id, { kind, priority });
     const prefix = opts.checkbox === false ? "-" : "- [ ]";
     const newLine = `${prefix} ${title} ${tag}`;
 
@@ -299,7 +314,7 @@ export class ProjectIssueStore {
 
   updateIssue(
     rawId: string | number,
-    updates: { title?: string; priority?: string; checked?: boolean }
+    updates: { title?: string; kind?: string; priority?: string; checked?: boolean }
   ): IssueRecord {
     const id = this.parseIdArg(rawId);
     const def = this.scanProject().find((d) => d.id === id);
@@ -311,22 +326,32 @@ export class ProjectIssueStore {
     const lines = content.split(/\r?\n/);
     let line = lines[def.line];
 
-    let prioCode = def.priority ? def.priority.toLowerCase() : "";
+    let kind = def.kind;
+    if (updates.kind !== undefined) {
+      const trimmed = updates.kind.trim();
+      kind = trimmed ? expandKindCode(trimmed) : undefined;
+      if (trimmed && !kind) {
+        throw new Error(`Invalid kind "${updates.kind}". Use B, F, or "" to clear.`);
+      }
+    }
+
+    let priority = def.priority;
     if (updates.priority !== undefined) {
-      prioCode = updates.priority.trim().toLowerCase();
-      if (prioCode && !expandPriorityCode(prioCode)) {
+      const trimmed = updates.priority.trim();
+      priority = trimmed ? expandPriorityCode(trimmed) : undefined;
+      if (trimmed && !priority) {
         throw new Error(`Invalid priority "${updates.priority}". Use C, H, M, L, or "" to clear.`);
       }
     }
 
     const tagChecked = !def.hasCheckbox && def.checked;
-    const newTag = `[${tagChecked ? "x" : ""}${prioCode}#${def.id}]`;
+    const newTag = formatIssueTag(def.id, { checked: tagChecked, kind, priority });
 
     if (updates.title !== undefined) {
       const nextTitle = updates.title.trim();
       if (!nextTitle) throw new Error("Issue title cannot be empty.");
       line = `${line.slice(0, def.contentStart)}${nextTitle} ${newTag}`;
-    } else if (updates.priority !== undefined) {
+    } else if (updates.priority !== undefined || updates.kind !== undefined) {
       line = `${line.slice(0, def.tagStart)}${newTag}${line.slice(def.tagEnd)}`;
     }
 

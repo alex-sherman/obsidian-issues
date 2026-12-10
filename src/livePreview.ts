@@ -17,7 +17,8 @@ class IssueDefWidget extends WidgetType {
   constructor(
     private id: number,
     private priority?: string,
-    private checked = false
+    private checked = false,
+    private kind?: string
   ) {
     super();
   }
@@ -26,11 +27,12 @@ class IssueDefWidget extends WidgetType {
       other instanceof IssueDefWidget &&
       other.id === this.id &&
       other.priority === this.priority &&
-      other.checked === this.checked
+      other.checked === this.checked &&
+      other.kind === this.kind
     );
   }
   toDOM(): HTMLElement {
-    return createDefinitionBadgeEl(this.id, this.priority, this.checked);
+    return createDefinitionBadgeEl(this.id, this.priority, this.checked, this.kind);
   }
   ignoreEvent(): boolean {
     return false;
@@ -56,6 +58,7 @@ class IssueLinkWidget extends WidgetType {
       other.def?.checked === this.def?.checked &&
       other.def?.hasCheckbox === this.def?.hasCheckbox &&
       other.def?.title === this.def?.title &&
+      other.def?.kind === this.def?.kind &&
       other.def?.priority === this.def?.priority &&
       other.def?.body === this.def?.body
     );
@@ -120,7 +123,7 @@ export function createLivePreviewExtension(plugin: ObsidianIssuesPlugin): unknow
         const trigger = matchAutoMintTrigger(line.text, range.from - line.from);
         if (!trigger || getFencedLineNumbers(state, line.number).has(line.number - 1)) return;
 
-        const insert = `[${trigger.priorityCode}#${plugin.index.allocateNextId(tracker)}]`;
+        const insert = `[${trigger.prefixCode}#${plugin.index.allocateNextId(tracker)}]`;
         void plugin.saveSettings();
 
         const from = line.from + trigger.start;
@@ -161,7 +164,7 @@ export function createLivePreviewExtension(plugin: ObsidianIssuesPlugin): unknow
                 from: line.from + def.tagStart,
                 to: line.from + def.tagEnd,
                 deco: Decoration.replace({
-                  widget: new IssueDefWidget(def.id, def.priority, def.checked),
+                  widget: new IssueDefWidget(def.id, def.priority, def.checked, def.kind),
                 }),
               });
             }

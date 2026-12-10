@@ -1,5 +1,5 @@
 import { ItemView, type WorkspaceLeaf } from "obsidian";
-import { filterAndSortIssues, type SortMode, type StatusFilter } from "./index";
+import { filterAndSortIssues, type SortMode } from "./index";
 import type ObsidianIssuesPlugin from "./main";
 import { findTrackerForFile, normalizeFolderPath, PRIORITIES } from "./parser";
 import { createIssueCardEl } from "./popover";
@@ -10,17 +10,17 @@ const ALL_FOLDERS = "__ALL__";
 export class IssuesView extends ItemView {
   private selectedFolder = ALL_FOLDERS;
   private currentFileOnly = false;
-  private statusFilter: StatusFilter = "open";
-  private priorityFilter = "";
+  private statusFilters = new Set<"open" | "done">(["open"]);
+  private kindFilters = new Set<string>();
+  private priorityFilters = new Set<string>();
   private sortMode: SortMode = "id-desc";
   private searchQuery = "";
   private unsubscribe: (() => void) | null = null;
 
   private folderSelect!: HTMLSelectElement;
-  private prioritySelect!: HTMLSelectElement;
   private summaryEl!: HTMLElement;
   private listEl!: HTMLElement;
-  private statusButtons = new Map<StatusFilter, HTMLButtonElement>();
+  private resetFilterButtons: Array<() => void> = [];
 
   constructor(
     leaf: WorkspaceLeaf,
@@ -81,7 +81,9 @@ export class IssuesView extends ItemView {
     this.folderSelect = folderRow.createEl("select", { cls: "dropdown oi-view-select-folder" });
     this.folderSelect.addEventListener("change", () => {
       this.selectedFolder = this.folderSelect.value;
-      this.priorityFilter = "";
+      this.kindFilters.clear();
+      this.priorityFilters.clear();
+      for (const reset of this.resetFilterButtons) reset();
       this.renderList();
     });
 
@@ -118,31 +120,62 @@ export class IssuesView extends ItemView {
       this.renderList();
     });
 
-    // Status pills + priority + sort
+    // Independent toggle pills: Open|Done, B|F, C|H|M|L + sort
     const filterRow = controls.createDiv({ cls: "oi-view-row oi-view-filter-row" });
-    const pillGroup = filterRow.createDiv({ cls: "oi-status-pills" });
-    this.statusButtons.clear();
-    for (const status of ["open", "done", "all"] as StatusFilter[]) {
-      const btn = pillGroup.createEl("button", {
-        cls: "oi-status-pill",
-        text: status[0].toUpperCase() + status.slice(1),
-      });
-      btn.toggleClass("is-active", status === this.statusFilter);
-      btn.addEventListener("click", () => {
-        this.statusFilter = status;
-        for (const [s, b] of this.statusButtons) b.toggleClass("is-active", s === status);
-        this.renderList();
-      });
-      this.statusButtons.set(status, btn);
-    }
+    this.resetFilterButtons = [];
 
-    this.prioritySelect = filterRow.createEl("select", { cls: "dropdown oi-view-select-sm" });
-    this.prioritySelect.createEl("option", { value: "", text: "All priorities" });
-    for (const p of PRIORITIES) this.prioritySelect.createEl("option", { value: p, text: p });
-    this.prioritySelect.addEventListener("change", () => {
-      this.priorityFilter = this.prioritySelect.value;
-      this.renderList();
-    });
+    const addToggleGroup = <T extends string>(
+      items: ReadonlyArray<{ value: T; label: string; cls?: string; title?: string }>,
+      activeSet: Set<T>,
+      resetOnFolderChange = false
+    ) => {
+      const group = filterRow.createDiv({ cls: "oi-status-pills" });
+      for (const item of items) {
+        const btn = group.createEl("button", {
+          cls: `oi-status-pill${item.cls ? ` ${item.cls}` : ""}`,
+          attr: item.title ? { "aria-label": item.title } : undefined,
+          text: item.label,
+        });
+        btn.toggleClass("is-active", activeSet.has(item.value));
+        btn.addEventListener("click", () => {
+          if (activeSet.has(item.value)) activeSet.delete(item.value);
+          else activeSet.add(item.value);
+          btn.toggleClass("is-active", activeSet.has(item.value));
+          this.renderList();
+        });
+        if (resetOnFolderChange) {
+          this.resetFilterButtons.push(() => btn.removeClass("is-active"));
+        }
+      }
+    };
+
+    addToggleGroup(
+      [
+        { value: "open" as const, label: "Open" },
+        { value: "done" as const, label: "Done" },
+      ],
+      this.statusFilters
+    );
+
+    addToggleGroup(
+      [
+        { value: "B", label: "B", cls: "oi-pill-code oi-kind-b", title: "Filter Bugs" },
+        { value: "F", label: "F", cls: "oi-pill-code oi-kind-f", title: "Filter Features" },
+      ],
+      this.kindFilters,
+      true
+    );
+
+    addToggleGroup(
+      PRIORITIES.map((p) => ({
+        value: p,
+        label: p,
+        cls: `oi-pill-code oi-priority-${p.toLowerCase()}`,
+        title: `Filter priority ${p}`,
+      })),
+      this.priorityFilters,
+      true
+    );
 
     const sortSelect = filterRow.createEl("select", { cls: "dropdown oi-view-select-sm" });
     for (const [val, label] of [
@@ -215,8 +248,9 @@ export class IssuesView extends ItemView {
     }
 
     const visible = filterAndSortIssues(raw, {
-      status: this.statusFilter,
-      priority: this.priorityFilter,
+      statuses: this.statusFilters,
+      kinds: this.kindFilters,
+      priorities: this.priorityFilters,
       search: this.searchQuery,
       sort: this.sortMode,
     });

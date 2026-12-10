@@ -5,8 +5,8 @@ Per-folder issue IDs with monotonic minting, cross-folder linking, hover preview
 ## Features
 
 - **Per-Folder Trackers:** Configure tracked root folders in **Settings → Obsidian Issues**, each with its own prefix and monotonically increasing counter (auto-seeded from the highest existing `#ID` in that folder).
-- **Compact Bracket Tags:** Task items, bullet items, and headings with `[#1234]` or `[m#1234]` (case-insensitive priority: `C`, `H`, `M`, `L`) render as clean badges in **Live Preview** and **Reading View** without triggering Obsidian `#tags`.
-- **Auto-Mint on Type:** Inside a tracked folder, typing `[c#`, `[h#`, `[m#`, `[l#`, or `[#]` immediately mints the next issue ID (`[m#1575]` / `[#1575]`).
+- **Compact Bracket Tags:** Any line (checkbox, bullet, heading, paragraph) with `[#1234]`, `[m#1234]`, `[bm#1234]`, or `[xfh#1234]` (case-insensitive flags before `#`: `x` = checked, `b`/`f` = Bug/Feature, `c`/`h`/`m`/`l` = priority) renders as a clean badge in **Live Preview** and **Reading View** without triggering Obsidian `#tags`.
+- **Auto-Mint on Type:** Inside a tracked folder, typing `[b#`, `[f#`, `[m#`, `[bm#`, `[fh#`, etc. (any valid 1–2 letter type/priority combo + `#`, or `[#]`) immediately mints the next issue ID.
 - **Local & Cross-Folder Links & Cards:**
   - Inside a tracked folder: `#1104` renders as a clickable link with a hover preview; `!#1104` embeds an inline issue card.
   - Anywhere in the vault: `Prefix#1104` (link) and `!Prefix#1104` (card) resolve across folders (case-insensitive).

@@ -60,13 +60,39 @@ describe("parseTaskDefinition", () => {
     expect(d9?.id).toBe(90);
     expect(d9?.priority).toBe("M");
     expect(d9?.checked).toBe(true);
+
+    const d10 = parseTaskDefinition("- [ ] Crash on loot [bm#101]");
+    expect(d10?.id).toBe(101);
+    expect(d10?.kind).toBe("B");
+    expect(d10?.priority).toBe("M");
+    expect(d10?.checked).toBe(false);
+
+    const d11 = parseTaskDefinition("- [ ] Photo mode [HF#102]");
+    expect(d11?.id).toBe(102);
+    expect(d11?.kind).toBe("F");
+    expect(d11?.priority).toBe("H");
+
+    const d12 = parseTaskDefinition("## Done bug [xbh#103]");
+    expect(d12?.id).toBe(103);
+    expect(d12?.kind).toBe("B");
+    expect(d12?.priority).toBe("H");
+    expect(d12?.checked).toBe(true);
+
+    const d13 = parseTaskDefinition("- [ ] Feature without priority [f#104]");
+    expect(d13?.id).toBe(104);
+    expect(d13?.kind).toBe("F");
+    expect(d13?.priority).toBeUndefined();
+
+    // Reject duplicate flag categories
+    expect(parseTaskDefinition("- [ ] Bad [bf#105]")).toBeNull();
+    expect(parseTaskDefinition("- [ ] Bad [hm#106]")).toBeNull();
   });
 
   test("toggles checked state on both checkboxes and non-checkbox tags", () => {
     expect(setIssueCheckedOnLine("- [ ] Emotes [l#1316]")).toBe("- [x] Emotes [l#1316]");
     expect(setIssueCheckedOnLine("- [x] Emotes [l#1316]")).toBe("- [ ] Emotes [l#1316]");
-    expect(setIssueCheckedOnLine("## Big Feature [h#42]")).toBe("## Big Feature [xh#42]");
-    expect(setIssueCheckedOnLine("## Big Feature [xh#42]")).toBe("## Big Feature [h#42]");
+    expect(setIssueCheckedOnLine("## Big Feature [fh#42]")).toBe("## Big Feature [xfh#42]");
+    expect(setIssueCheckedOnLine("## Big Feature [xfh#42]")).toBe("## Big Feature [fh#42]");
     expect(setIssueCheckedOnLine("Standalone note [#99]")).toBe("Standalone note [x#99]");
     expect(setIssueCheckedOnLine("Standalone note [x#99]")).toBe("Standalone note [#99]");
   });
@@ -139,16 +165,31 @@ describe("findIssueReferences", () => {
 });
 
 describe("matchAutoMintTrigger", () => {
-  test("matches [c#, [h#, [m#, [l# (case-insensitive) with or without auto-closed ]", () => {
+  test("matches 1- or 2-letter prefixes [c#, [b#, [bm#, [HF# (case-insensitive) with or without auto-closed ]", () => {
     expect(matchAutoMintTrigger("- [ ] Fix audio [m#]", 19)).toEqual({
       start: 16,
       end: 20,
-      priorityCode: "m",
+      prefixCode: "m",
     });
     expect(matchAutoMintTrigger("- [ ] Fix audio [C#", 19)).toEqual({
       start: 16,
       end: 19,
-      priorityCode: "c",
+      prefixCode: "c",
+    });
+    expect(matchAutoMintTrigger("- [ ] Crash [bm#]", 16)).toEqual({
+      start: 12,
+      end: 17,
+      prefixCode: "bm",
+    });
+    expect(matchAutoMintTrigger("- [ ] New map [HF#", 18)).toEqual({
+      start: 14,
+      end: 18,
+      prefixCode: "fh",
+    });
+    expect(matchAutoMintTrigger("- [ ] Bug [b#]", 13)).toEqual({
+      start: 10,
+      end: 14,
+      prefixCode: "b",
     });
   });
 
@@ -156,12 +197,14 @@ describe("matchAutoMintTrigger", () => {
     expect(matchAutoMintTrigger("- [ ] Fix audio [#]", 19)).toEqual({
       start: 16,
       end: 19,
-      priorityCode: "",
+      prefixCode: "",
     });
   });
 
-  test("ignores unknown priority letters and inline code", () => {
+  test("ignores invalid/duplicate flag letters and inline code", () => {
     expect(matchAutoMintTrigger("- [ ] Test [x#]", 14)).toBeNull();
+    expect(matchAutoMintTrigger("- [ ] Test [bf#]", 15)).toBeNull();
+    expect(matchAutoMintTrigger("- [ ] Test [hm#]", 15)).toBeNull();
     expect(matchAutoMintTrigger("- [ ] Test `[m#]`", 15)).toBeNull();
   });
 });
@@ -232,8 +275,7 @@ describe("IssueIndex & filterAndSortIssues", () => {
     const xurbIssues = index.getIssuesForFolder("Xurb");
     expect(
       filterAndSortIssues(xurbIssues, {
-        status: "open",
-        priority: "",
+        statuses: new Set(["open"]),
         search: "",
         sort: "id-desc",
       }).map((i) => i.id)
@@ -241,11 +283,19 @@ describe("IssueIndex & filterAndSortIssues", () => {
 
     expect(
       filterAndSortIssues(xurbIssues, {
-        status: "done",
-        priority: "",
+        statuses: new Set(["done"]),
         search: "#1574",
         sort: "id-desc",
       }).map((i) => i.id)
     ).toEqual([1574]);
+
+    // Empty status set or both selected shows all
+    expect(
+      filterAndSortIssues(xurbIssues, {
+        statuses: new Set(["open", "done"]),
+        search: "",
+        sort: "id-asc",
+      }).map((i) => i.id)
+    ).toEqual([1316, 1574]);
   });
 });

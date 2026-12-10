@@ -87,17 +87,19 @@ describe("ProjectIssueStore (MCP)", () => {
     const created = store.createIssue({
       file: "Character.md",
       title: "Add reload cancel",
+      kind: "f",
       priority: "h",
       section: "Combat",
     });
 
     expect(created.id).toBe(1200);
     expect(created.ref).toBe("Xurb#1200");
+    expect(created.kind).toBe("F");
     expect(created.priority).toBe("H");
     expect(created.link).toBe("[Xurb#1200](obsidian://issue?vault=Sherman&prefix=Xurb&id=1200)");
 
     const md = readFileSync(join(vault, "Xurb", "Character.md"), "utf8");
-    expect(md).toContain("- [ ] Add reload cancel [h#1200]");
+    expect(md).toContain("- [ ] Add reload cancel [fh#1200]");
 
     const data = JSON.parse(
       readFileSync(join(vault, ".obsidian", "plugins", "obsidian-issues", "data.json"), "utf8")
@@ -105,25 +107,31 @@ describe("ProjectIssueStore (MCP)", () => {
     expect(data.trackers[0].nextId).toBe(1201);
   });
 
-  test("updates priority, title, and checkbox state in place", () => {
+  test("updates kind, priority, title, and checkbox state in place", () => {
     const vault = makeTempVault();
     const store = new ProjectIssueStore({ vaultPath: vault, project: "Xurb", vaultName: "Sherman" });
 
-    // Edit priority + checked
-    const promoted = store.updateIssue(1104, { priority: "C", checked: true });
+    // Edit kind + priority + checked
+    const promoted = store.updateIssue(1104, { kind: "b", priority: "C", checked: true });
+    expect(promoted.kind).toBe("B");
     expect(promoted.priority).toBe("C");
     expect(promoted.checked).toBe(true);
     expect(readFileSync(join(vault, "Xurb", "Character.md"), "utf8")).toContain(
-      "- [x] Emotes [c#1104]"
+      "- [x] Emotes [bc#1104]"
     );
 
-    // Edit title + clear priority + reopen
+    // Filter by kind
+    expect(store.listIssues({ status: "all", kind: "B" }).issues.map((i) => i.id)).toEqual([1104]);
+
+    // Edit title + clear kind & priority + reopen
     const renamed = store.updateIssue("Xurb#1104", {
       title: "Player emotes",
+      kind: "",
       priority: "",
       checked: false,
     });
     expect(renamed.title).toBe("Player emotes");
+    expect(renamed.kind).toBeUndefined();
     expect(renamed.priority).toBeUndefined();
     expect(renamed.checked).toBe(false);
     expect(readFileSync(join(vault, "Xurb", "Character.md"), "utf8")).toContain(

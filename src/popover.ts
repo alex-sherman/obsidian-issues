@@ -3,6 +3,7 @@ import type ObsidianIssuesPlugin from "./main";
 import { setIssueCheckedOnLine, setSectionCheckboxAtIndex, type IssueDefinition } from "./parser";
 
 const prioClass = (priority: string) => `oi-priority-${priority.toLowerCase()}`;
+const kindClass = (kind: string) => `oi-kind-${kind.toLowerCase()}`;
 
 function attachNavHandlers(el: HTMLElement, onOpen: (newLeaf: boolean) => void): void {
   el.addEventListener("mousedown", (e) => {
@@ -62,11 +63,17 @@ export async function navigateToIssue(
   }
 }
 
-export function createDefinitionBadgeEl(id: number, priority?: string, checked = false): HTMLElement {
+export function createDefinitionBadgeEl(
+  id: number,
+  priority?: string,
+  checked = false,
+  kind?: string
+): HTMLElement {
   const badge = document.createElement("span");
   badge.className = `oi-issue-def${checked ? " is-checked" : ""}`;
   if (checked) badge.createSpan({ cls: "oi-issue-def-check", text: "✓" });
   badge.createSpan({ cls: "oi-issue-card-id", text: `#${id}` });
+  if (kind) badge.createSpan({ cls: `oi-issue-kind ${kindClass(kind)}`, text: kind });
   if (priority) badge.createSpan({ cls: `oi-issue-priority ${prioClass(priority)}`, text: priority });
   return badge;
 }
@@ -146,6 +153,9 @@ export function createIssueCardEl(
   }
 
   top.createSpan({ cls: "oi-issue-card-id", text: label.startsWith("!") ? label.slice(1) : label });
+  if (def.kind) {
+    top.createSpan({ cls: `oi-issue-kind ${kindClass(def.kind)}`, text: def.kind });
+  }
   if (def.priority) {
     top.createSpan({ cls: `oi-issue-priority ${prioClass(def.priority)}`, text: def.priority });
   }

@@ -36,6 +36,7 @@ const TOOLS = [
       type: "object",
       properties: {
         status: { type: "string", enum: ["open", "done", "all"], default: "open" },
+        kind: { type: "string", enum: ["B", "F"], description: "Filter by type: B (bug) or F (feature)." },
         priority: { type: "string", enum: ["C", "H", "M", "L"], description: "Filter by priority (C/H/M/L)." },
         search: { type: "string", description: "Substring search across ID, title, and file." },
         file: { type: "string", description: "Filter by file name substring." },
@@ -64,6 +65,7 @@ const TOOLS = [
       properties: {
         file: { type: "string", description: "File path relative to the project folder (e.g. 'Character.md')." },
         title: { type: "string", description: "Issue title / summary." },
+        kind: { type: "string", enum: ["B", "F"], description: "Optional type: B (bug) or F (feature)." },
         priority: { type: "string", enum: ["C", "H", "M", "L"], description: "Optional priority (C/H/M/L)." },
         section: { type: "string", description: "Optional heading name to insert under." },
         checkbox: { type: "boolean", default: true, description: "Use '- [ ]' checkbox (default true) or '-' bullet." },
@@ -72,13 +74,18 @@ const TOOLS = [
   },
   {
     name: "issues_update",
-    description: `Update an issue's title, priority (C/H/M/L or "" to clear), and/or completion state in "${store.prefix}". ${LINK_RULE}`,
+    description: `Update an issue's title, kind (B/F or "" to clear), priority (C/H/M/L or "" to clear), and/or completion state in "${store.prefix}". ${LINK_RULE}`,
     inputSchema: {
       type: "object",
       required: ["id"],
       properties: {
         id: { type: "string", description: `Issue number or ref (e.g. "1104" or "${store.prefix}#1104").` },
         title: { type: "string", description: "New issue title." },
+        kind: {
+          type: "string",
+          enum: ["B", "F", ""],
+          description: 'New type ("B" for bug, "F" for feature, or "" to remove).',
+        },
         priority: {
           type: "string",
           enum: ["C", "H", "M", "L", ""],
@@ -92,7 +99,7 @@ const TOOLS = [
 
 const INSTRUCTIONS = [
   `This MCP server exposes Obsidian issues strictly for project "${store.prefix}" (vault "${store.vaultName}").`,
-  `Issues in markdown use bracket tags like [c#123], [h#123], [m#123], [l#123], [#123] (or [x#123]/[xm#123] when checked).`,
+  `Issues in markdown use bracket tags with optional flags before #: x (checked), b/f (bug/feature), c/h/m/l (priority), e.g. [bm#123], [fh#123], [xbm#123], [m#123], [#123].`,
   LINK_RULE,
 ].join(" ");
 
@@ -105,6 +112,7 @@ function handleToolCall(name: string, args: Record<string, unknown>): unknown {
     case "issues_list":
       return store.listIssues({
         status: (args.status as "open" | "done" | "all") ?? "open",
+        kind: args.kind as string | undefined,
         priority: args.priority as string | undefined,
         search: args.search as string | undefined,
         file: args.file as string | undefined,
@@ -117,6 +125,7 @@ function handleToolCall(name: string, args: Record<string, unknown>): unknown {
       return store.createIssue({
         file: String(args.file ?? ""),
         title: String(args.title ?? ""),
+        kind: args.kind as string | undefined,
         priority: args.priority as string | undefined,
         section: args.section as string | undefined,
         checkbox: typeof args.checkbox === "boolean" ? args.checkbox : true,
@@ -124,6 +133,7 @@ function handleToolCall(name: string, args: Record<string, unknown>): unknown {
     case "issues_update":
       return store.updateIssue(args.id as string | number, {
         title: typeof args.title === "string" ? args.title : undefined,
+        kind: typeof args.kind === "string" ? args.kind : undefined,
         priority: typeof args.priority === "string" ? args.priority : undefined,
         checked: typeof args.checked === "boolean" ? args.checked : undefined,
       });

@@ -15,11 +15,15 @@ export const DEFAULT_SETTINGS: IssuesPluginSettings = {
 export const PRIORITIES = ["C", "H", "M", "L"] as const;
 export type Priority = (typeof PRIORITIES)[number];
 
+export const ISSUE_KINDS = ["B", "F"] as const;
+export type IssueKind = (typeof ISSUE_KINDS)[number];
+
 export interface IssueDefinition {
   trackerFolder: string;
   prefix: string;
   id: number;
-  priority?: string;
+  kind?: IssueKind;
+  priority?: Priority;
   filePath: string;
   line: number;
   title: string;
@@ -43,7 +47,8 @@ export interface IssueReferenceMatch {
 
 export interface ParsedTaskDefinition {
   id: number;
-  priority?: string;
+  kind?: IssueKind;
+  priority?: Priority;
   checked: boolean;
   hasCheckbox: boolean;
   title: string;
@@ -55,19 +60,67 @@ export interface ParsedTaskDefinition {
 export interface AutoMintMatch {
   start: number;
   end: number;
-  priorityCode: string;
+  /** Canonical lowercase prefix before `#`, e.g. "bm", "fh", "b", "m", or "" */
+  prefixCode: string;
 }
 
 const TASK_LINE_RE = /^(\s*(?:[-*+]|\d+\.)\s+\[([ xX])\]\s+)(.*)$/;
 const BULLET_LINE_RE = /^(\s*(?:[-*+]|\d+\.)\s+)(.*)$/;
 const HEADING_LINE_RE = /^(\s*#{1,6}\s+)(.*)$/;
-const BRACKET_TAG_RE = /\[(x)?([chml])?(x)?#(\d+)\](?!\()/gi;
+const BRACKET_TAG_RE = /\[([xchmlbf]{0,3})#(\d+)\](?!\()/gi;
 const ISSUE_REF_RE = /(?:^|[^\w/#&!])(!)?(?:([A-Za-z][A-Za-z0-9_-]*)#(\d+)|#(\d+))(?![\w#])/g;
 const IGNORED_SPAN_RE = /`+[^`]*`+|\[[^\]]*\]\([^)\s]+\)|https?:\/\/\S+/g;
 const FENCE_RE = /^\s*(`{3,}|~{3,})/;
 
 export function expandPriorityCode(code: string | undefined): Priority | undefined {
-  return code ? (code.toUpperCase() as Priority) : undefined;
+  const upper = code?.trim().toUpperCase();
+  return upper && (PRIORITIES as readonly string[]).includes(upper) ? (upper as Priority) : undefined;
+}
+
+export function expandKindCode(code: string | undefined): IssueKind | undefined {
+  const upper = code?.trim().toUpperCase();
+  return upper && (ISSUE_KINDS as readonly string[]).includes(upper) ? (upper as IssueKind) : undefined;
+}
+
+export interface ParsedTagFlags {
+  checked: boolean;
+  kind?: IssueKind;
+  priority?: Priority;
+}
+
+/**
+ * Parses up to 3 unique flags before `#`: optional `x` (checked), `b`/`f` (kind), `c`/`h`/`m`/`l` (priority).
+ * Returns `null` if any flag category is duplicated or contains an invalid letter.
+ */
+export function parseTagFlags(raw: string): ParsedTagFlags | null {
+  let checked = false;
+  let kind: IssueKind | undefined;
+  let priority: Priority | undefined;
+
+  for (const ch of raw.toLowerCase()) {
+    if (ch === "x") {
+      if (checked) return null;
+      checked = true;
+    } else if (ch === "b" || ch === "f") {
+      if (kind) return null;
+      kind = ch.toUpperCase() as IssueKind;
+    } else if (ch === "c" || ch === "h" || ch === "m" || ch === "l") {
+      if (priority) return null;
+      priority = ch.toUpperCase() as Priority;
+    } else {
+      return null;
+    }
+  }
+
+  return { checked, kind, priority };
+}
+
+export function formatIssueTag(
+  id: number,
+  flags: { checked?: boolean; kind?: IssueKind; priority?: Priority } = {}
+): string {
+  const prefix = `${flags.checked ? "x" : ""}${flags.kind?.toLowerCase() ?? ""}${flags.priority?.toLowerCase() ?? ""}`;
+  return `[${prefix}#${id}]`;
 }
 
 export function normalizeFolderPath(folder: string): string {
@@ -183,8 +236,9 @@ export function parseTaskDefinition(line: string): ParsedTaskDefinition | null {
     const end = start + m[0].length;
     if (overlapsAny(start, end, ignored)) continue;
 
-    const id = Number.parseInt(m[4], 10);
-    if (!Number.isFinite(id)) continue;
+    const flags = parseTagFlags(m[1] ?? "");
+    const id = Number.parseInt(m[2], 10);
+    if (!flags || !Number.isFinite(id)) continue;
 
     const title = (line.slice(prefixLen, start) + " " + line.slice(end))
       .replace(/\s+/g, " ")
@@ -192,13 +246,13 @@ export function parseTaskDefinition(line: string): ParsedTaskDefinition | null {
       .replace(/__(.*?)__/g, "$1")
       .trim();
 
-    const tagChecked = Boolean(m[1] || m[3]);
     const boxChecked = taskMatch ? taskMatch[2].toLowerCase() === "x" : false;
 
     return {
       id,
-      priority: expandPriorityCode(m[2]),
-      checked: boxChecked || tagChecked,
+      kind: flags.kind,
+      priority: flags.priority,
+      checked: boxChecked || flags.checked,
       hasCheckbox: Boolean(taskMatch),
       title,
       contentStart: prefixLen,
@@ -241,15 +295,21 @@ export function matchAutoMintTrigger(line: string, cursorCh: number): AutoMintMa
 
   if (before.endsWith("[#]")) {
     const start = cursorCh - 3;
-    return overlapsAny(start, cursorCh, ignored) ? null : { start, end: cursorCh, priorityCode: "" };
+    return overlapsAny(start, cursorCh, ignored) ? null : { start, end: cursorCh, prefixCode: "" };
   }
 
-  const m = /\[([chml])#$/i.exec(before);
+  const m = /\[([chmlbf]{1,2})#$/i.exec(before);
   if (!m) return null;
 
-  const start = cursorCh - 3;
+  const flags = parseTagFlags(m[1]);
+  if (!flags) return null;
+
+  const start = cursorCh - m[0].length;
   const end = line[cursorCh] === "]" ? cursorCh + 1 : cursorCh;
-  return overlapsAny(start, end, ignored) ? null : { start, end, priorityCode: m[1].toLowerCase() };
+  if (overlapsAny(start, end, ignored)) return null;
+
+  const prefixCode = `${flags.kind?.toLowerCase() ?? ""}${flags.priority?.toLowerCase() ?? ""}`;
+  return { start, end, prefixCode };
 }
 
 export function toggleCheckboxOnLine(line: string): string | null {
@@ -260,7 +320,7 @@ export function toggleCheckboxOnLine(line: string): string | null {
 /**
  * Toggles (or sets) the checked state on any issue line:
  * - On `- [ ]` / `- [x]` lines: toggles the Markdown checkbox (and clears any redundant `x` in the tag).
- * - On non-checkbox lines (headings, bullets, paragraphs): toggles `x` inside `[m#123]` <-> `[xm#123]`.
+ * - On non-checkbox lines (headings, bullets, paragraphs): toggles `x` inside `[bm#123]` <-> `[xbm#123]`.
  */
 export function setIssueCheckedOnLine(line: string, checked?: boolean): string | null {
   const def = parseTaskDefinition(line);
@@ -268,23 +328,27 @@ export function setIssueCheckedOnLine(line: string, checked?: boolean): string |
   const nextChecked = checked ?? !def.checked;
 
   if (def.hasCheckbox) {
-    let updated = line;
-    const m = /^(\s*(?:[-*+]|\d+\.)\s+\[)([ xX])(\]\s+.*)$/.exec(updated);
+    const m = /^(\s*(?:[-*+]|\d+\.)\s+\[)([ xX])(\]\s+.*)$/.exec(line);
     if (!m) return null;
-    updated = `${m[1]}${nextChecked ? "x" : " "}${m[3]}`;
-    // If unchecking a checkbox whose tag also had an `x`, clear `x` from the tag
+    let updated = `${m[1]}${nextChecked ? "x" : " "}${m[3]}`;
     if (!nextChecked) {
       const updatedDef = parseTaskDefinition(updated);
       if (updatedDef) {
-        const cleanTag = `[${updatedDef.priority ? updatedDef.priority.toLowerCase() : ""}#${updatedDef.id}]`;
+        const cleanTag = formatIssueTag(updatedDef.id, {
+          kind: updatedDef.kind,
+          priority: updatedDef.priority,
+        });
         updated = `${updated.slice(0, updatedDef.tagStart)}${cleanTag}${updated.slice(updatedDef.tagEnd)}`;
       }
     }
     return updated;
   }
 
-  const prio = def.priority ? def.priority.toLowerCase() : "";
-  const nextTag = `[${nextChecked ? "x" : ""}${prio}#${def.id}]`;
+  const nextTag = formatIssueTag(def.id, {
+    checked: nextChecked,
+    kind: def.kind,
+    priority: def.priority,
+  });
   return `${line.slice(0, def.tagStart)}${nextTag}${line.slice(def.tagEnd)}`;
 }
 
