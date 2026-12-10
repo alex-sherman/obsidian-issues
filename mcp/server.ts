@@ -63,7 +63,7 @@ const TOOLS = [
       type: "object",
       required: ["file", "title"],
       properties: {
-        file: { type: "string", description: "File path relative to the project folder (e.g. 'Character.md')." },
+        file: { type: "string", description: "File path relative to the project folder (e.g. 'Backlog.md')." },
         title: { type: "string", description: "Issue title / summary." },
         kind: { type: "string", enum: ["B", "F"], description: "Optional type: B (bug) or F (feature)." },
         priority: { type: "string", enum: ["C", "H", "M", "L"], description: "Optional priority (C/H/M/L)." },

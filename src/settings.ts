@@ -123,7 +123,7 @@ export class IssuesSettingTab extends PluginSettingTab {
     let newFolder = "";
     new Setting(containerEl)
       .setName("Add tracked folder")
-      .setDesc("Pick a folder or enter a vault-relative path (e.g. Xurb).")
+      .setDesc("Pick a folder or enter a vault-relative path (e.g. Projects/App).")
       .addText((text) => text.setPlaceholder("Folder path").onChange((v) => (newFolder = v)))
       .addButton((btn) =>
         btn.setButtonText("Browse...").onClick(() => {

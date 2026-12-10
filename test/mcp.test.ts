@@ -11,14 +11,14 @@ function makeTempVault(): string {
   tempDirs.push(root);
 
   mkdirSync(join(root, ".obsidian", "plugins", "obsidian-issues"), { recursive: true });
-  mkdirSync(join(root, "Xurb"), { recursive: true });
+  mkdirSync(join(root, "App"), { recursive: true });
   mkdirSync(join(root, "Private"), { recursive: true });
 
   writeFileSync(
     join(root, ".obsidian", "plugins", "obsidian-issues", "data.json"),
     JSON.stringify({
       trackers: [
-        { folder: "Xurb", prefix: "Xurb", nextId: 1200 },
+        { folder: "App", prefix: "App", nextId: 1200 },
         { folder: "Private", prefix: "Private", nextId: 50 },
       ],
     }),
@@ -26,16 +26,16 @@ function makeTempVault(): string {
   );
 
   writeFileSync(
-    join(root, "Xurb", "Character.md"),
+    join(root, "App", "Backlog.md"),
     [
-      "## Statuses",
-      "- [ ] Emotes [l#1104]",
-      "  - [ ] Come here",
-      "  - [ ] Wave",
-      "- [x] Prone [m#1150]",
+      "## UI",
+      "- [ ] Keyboard shortcuts [l#1104]",
+      "  - [ ] Search modal",
+      "  - [ ] Quick close",
+      "- [x] Dark mode [m#1150]",
       "",
-      "## Combat",
-      "- [ ] Fix recoil [h#1180]",
+      "## Backend",
+      "- [ ] Fix timeout [h#1180]",
     ].join("\n"),
     "utf8"
   );
@@ -58,48 +58,48 @@ afterEach(() => {
 describe("ProjectIssueStore (MCP)", () => {
   test("strictly isolates to the configured project and formats obsidian://issue links", () => {
     const vault = makeTempVault();
-    const store = new ProjectIssueStore({ vaultPath: vault, project: "Xurb", vaultName: "Sherman" });
+    const store = new ProjectIssueStore({ vaultPath: vault, project: "App", vaultName: "MyVault" });
 
     const list = store.listIssues({ status: "all" });
-    expect(list.project).toBe("Xurb");
+    expect(list.project).toBe("App");
     expect(list.total).toBe(3);
-    expect(list.issues.map((i) => i.ref)).toEqual(["Xurb#1180", "Xurb#1150", "Xurb#1104"]);
+    expect(list.issues.map((i) => i.ref)).toEqual(["App#1180", "App#1150", "App#1104"]);
 
     // Never leaks Private folder issues and rejects other project prefixes
     expect(list.issues.some((i) => i.id === 42)).toBe(false);
     expect(() => store.getIssue("Private#42")).toThrow(/another project/i);
 
     // Generates clickable URI with vault + project prefix
-    const emotes = store.getIssue("Xurb#1104");
-    expect(emotes.uri).toBe("obsidian://issue?vault=Sherman&prefix=Xurb&id=1104");
-    expect(emotes.link).toBe("[Xurb#1104](obsidian://issue?vault=Sherman&prefix=Xurb&id=1104)");
-    expect(emotes.details).toEqual(["  - [ ] Come here", "  - [ ] Wave"]);
+    const shortcuts = store.getIssue("App#1104");
+    expect(shortcuts.uri).toBe("obsidian://issue?vault=MyVault&prefix=App&id=1104");
+    expect(shortcuts.link).toBe("[App#1104](obsidian://issue?vault=MyVault&prefix=App&id=1104)");
+    expect(shortcuts.details).toEqual(["  - [ ] Search modal", "  - [ ] Quick close"]);
   });
 
   test("creates issues monotonically, respects section, updates data.json, and blocks path traversal", () => {
     const vault = makeTempVault();
-    const store = new ProjectIssueStore({ vaultPath: vault, project: "Xurb", vaultName: "Sherman" });
+    const store = new ProjectIssueStore({ vaultPath: vault, project: "App", vaultName: "MyVault" });
 
     expect(() => store.createIssue({ file: "../Private/Secret.md", title: "Escape" })).toThrow(
       /outside project/i
     );
 
     const created = store.createIssue({
-      file: "Character.md",
-      title: "Add reload cancel",
+      file: "Backlog.md",
+      title: "Add retry queue",
       kind: "f",
       priority: "h",
-      section: "Combat",
+      section: "Backend",
     });
 
     expect(created.id).toBe(1200);
-    expect(created.ref).toBe("Xurb#1200");
+    expect(created.ref).toBe("App#1200");
     expect(created.kind).toBe("F");
     expect(created.priority).toBe("H");
-    expect(created.link).toBe("[Xurb#1200](obsidian://issue?vault=Sherman&prefix=Xurb&id=1200)");
+    expect(created.link).toBe("[App#1200](obsidian://issue?vault=MyVault&prefix=App&id=1200)");
 
-    const md = readFileSync(join(vault, "Xurb", "Character.md"), "utf8");
-    expect(md).toContain("- [ ] Add reload cancel [fh#1200]");
+    const md = readFileSync(join(vault, "App", "Backlog.md"), "utf8");
+    expect(md).toContain("- [ ] Add retry queue [fh#1200]");
 
     const data = JSON.parse(
       readFileSync(join(vault, ".obsidian", "plugins", "obsidian-issues", "data.json"), "utf8")
@@ -109,33 +109,33 @@ describe("ProjectIssueStore (MCP)", () => {
 
   test("updates kind, priority, title, and checkbox state in place", () => {
     const vault = makeTempVault();
-    const store = new ProjectIssueStore({ vaultPath: vault, project: "Xurb", vaultName: "Sherman" });
+    const store = new ProjectIssueStore({ vaultPath: vault, project: "App", vaultName: "MyVault" });
 
     // Edit kind + priority + checked
     const promoted = store.updateIssue(1104, { kind: "b", priority: "C", checked: true });
     expect(promoted.kind).toBe("B");
     expect(promoted.priority).toBe("C");
     expect(promoted.checked).toBe(true);
-    expect(readFileSync(join(vault, "Xurb", "Character.md"), "utf8")).toContain(
-      "- [x] Emotes [bc#1104]"
+    expect(readFileSync(join(vault, "App", "Backlog.md"), "utf8")).toContain(
+      "- [x] Keyboard shortcuts [bc#1104]"
     );
 
     // Filter by kind
     expect(store.listIssues({ status: "all", kind: "B" }).issues.map((i) => i.id)).toEqual([1104]);
 
     // Edit title + clear kind & priority + reopen
-    const renamed = store.updateIssue("Xurb#1104", {
-      title: "Player emotes",
+    const renamed = store.updateIssue("App#1104", {
+      title: "Custom keybindings",
       kind: "",
       priority: "",
       checked: false,
     });
-    expect(renamed.title).toBe("Player emotes");
+    expect(renamed.title).toBe("Custom keybindings");
     expect(renamed.kind).toBeUndefined();
     expect(renamed.priority).toBeUndefined();
     expect(renamed.checked).toBe(false);
-    expect(readFileSync(join(vault, "Xurb", "Character.md"), "utf8")).toContain(
-      "- [ ] Player emotes [#1104]"
+    expect(readFileSync(join(vault, "App", "Backlog.md"), "utf8")).toContain(
+      "- [ ] Custom keybindings [#1104]"
     );
   });
 });

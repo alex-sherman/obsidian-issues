@@ -24,11 +24,11 @@ Add to your project's MCP config (e.g. `.gemini/mcp.json` or Antigravity project
     "obsidian-issues": {
       "command": "bun",
       "args": [
-        "C:\\Code\\obsidian\\obsidian-issues\\mcp\\server.ts",
+        "/path/to/obsidian-issues/mcp/server.ts",
         "--vault",
-        "G:\\My Drive\\Obsidian\\Sherman",
+        "/path/to/MyVault",
         "--project",
-        "Xurb"
+        "App"
       ]
     }
   }

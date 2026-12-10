@@ -32,7 +32,7 @@ export interface IssueRecord {
   checked: boolean;
   hasCheckbox: boolean;
   title: string;
-  /** Path relative to the project folder (e.g. "Character.md") */
+  /** Path relative to the project folder (e.g. "Backlog.md") */
   file: string;
   /** 1-based line number */
   line: number;

@@ -15,21 +15,21 @@ import {
 
 describe("parseTaskDefinition", () => {
   test("parses bracket shorthand tags case-insensitively on checkboxes, bullets, and headings", () => {
-    const d1 = parseTaskDefinition("- [ ] Prone — allow players to crawl [m#1150]");
+    const d1 = parseTaskDefinition("- [ ] Dark mode — support system theme [m#1150]");
     expect(d1?.id).toBe(1150);
     expect(d1?.priority).toBe("M");
     expect(d1?.checked).toBe(false);
-    expect(d1?.title).toBe("Prone — allow players to crawl");
+    expect(d1?.title).toBe("Dark mode — support system theme");
 
     const d2 = parseTaskDefinition("- [x] Crash on exit [H#1500]");
     expect(d2?.id).toBe(1500);
     expect(d2?.priority).toBe("H");
     expect(d2?.checked).toBe(true);
 
-    const d3 = parseTaskDefinition("- **Group joining broken** [L#1102]");
+    const d3 = parseTaskDefinition("- **Sync retry broken** [L#1102]");
     expect(d3?.id).toBe(1102);
     expect(d3?.priority).toBe("L");
-    expect(d3?.title).toBe("Group joining broken");
+    expect(d3?.title).toBe("Sync retry broken");
 
     const d4 = parseTaskDefinition("- [ ] Simple task [#99]");
     expect(d4?.id).toBe(99);
@@ -46,7 +46,7 @@ describe("parseTaskDefinition", () => {
     expect(d6?.title).toBe("Plain paragraph issue");
     expect(d6?.contentStart).toBe(0);
 
-    const d7 = parseTaskDefinition("## Inventory rework [xh#88]");
+    const d7 = parseTaskDefinition("## Settings rework [xh#88]");
     expect(d7?.id).toBe(88);
     expect(d7?.priority).toBe("H");
     expect(d7?.checked).toBe(true);
@@ -61,13 +61,13 @@ describe("parseTaskDefinition", () => {
     expect(d9?.priority).toBe("M");
     expect(d9?.checked).toBe(true);
 
-    const d10 = parseTaskDefinition("- [ ] Crash on loot [bm#101]");
+    const d10 = parseTaskDefinition("- [ ] Crash on save [bm#101]");
     expect(d10?.id).toBe(101);
     expect(d10?.kind).toBe("B");
     expect(d10?.priority).toBe("M");
     expect(d10?.checked).toBe(false);
 
-    const d11 = parseTaskDefinition("- [ ] Photo mode [HF#102]");
+    const d11 = parseTaskDefinition("- [ ] Export CSV [HF#102]");
     expect(d11?.id).toBe(102);
     expect(d11?.kind).toBe("F");
     expect(d11?.priority).toBe("H");
@@ -89,8 +89,8 @@ describe("parseTaskDefinition", () => {
   });
 
   test("toggles checked state on both checkboxes and non-checkbox tags", () => {
-    expect(setIssueCheckedOnLine("- [ ] Emotes [l#1316]")).toBe("- [x] Emotes [l#1316]");
-    expect(setIssueCheckedOnLine("- [x] Emotes [l#1316]")).toBe("- [ ] Emotes [l#1316]");
+    expect(setIssueCheckedOnLine("- [ ] Shortcuts [l#1316]")).toBe("- [x] Shortcuts [l#1316]");
+    expect(setIssueCheckedOnLine("- [x] Shortcuts [l#1316]")).toBe("- [ ] Shortcuts [l#1316]");
     expect(setIssueCheckedOnLine("## Big Feature [fh#42]")).toBe("## Big Feature [xfh#42]");
     expect(setIssueCheckedOnLine("## Big Feature [xfh#42]")).toBe("## Big Feature [fh#42]");
     expect(setIssueCheckedOnLine("Standalone note [#99]")).toBe("Standalone note [x#99]");
@@ -99,7 +99,7 @@ describe("parseTaskDefinition", () => {
 
   test("extracts section body under heading issues up to next equal/higher heading", () => {
     const lines = [
-      "## Inventory Rework [h#200]",
+      "## Settings Rework [h#200]",
       "",
       "High-level overview.",
       "### Sub-details",
@@ -117,7 +117,6 @@ describe("parseTaskDefinition", () => {
     );
     expect(extractSectionBody(lines, 4)).toBeUndefined();
 
-    // Toggling the 2nd checkbox inside a section (skipping fenced code)
     const sectionLines = [
       "## Feature [h#201]",
       "- [ ] First",
@@ -137,7 +136,7 @@ describe("parseTaskDefinition", () => {
   test("ignores non-bracket formats, unknown priority letters, markdown links, and inline code", () => {
     expect(parseTaskDefinition("- [ ] Old style *(Med, #1104)*")).toBeNull();
     expect(parseTaskDefinition("- [ ] Bare reference #1104")).toBeNull();
-    expect(parseTaskDefinition("- [ ] Unknown priority [x#1104]")).not.toBeNull();
+    expect(parseTaskDefinition("- [ ] Checked tag [x#1104]")).not.toBeNull();
     expect(parseTaskDefinition("- [ ] Unknown priority [z#1104]")).toBeNull();
     expect(parseTaskDefinition("- [ ] See [#1234](https://example.com)")).toBeNull();
     expect(parseTaskDefinition("- [ ] Document `[m#1104]` format")).toBeNull();
@@ -146,15 +145,15 @@ describe("parseTaskDefinition", () => {
 
 describe("findIssueReferences", () => {
   test("finds local, cross-folder, and card embed references while excluding own definition tag", () => {
-    const line = "- [ ] Fix audio — blocked by #1104, !#1316, FaffGames#22, !Xurb#99 [m#1580]";
+    const line = "- [ ] Fix audio — blocked by #1104, !#1316, Mobile#22, !App#99 [m#1580]";
     const def = parseTaskDefinition(line)!;
     const refs = findIssueReferences(line, { start: def.tagStart, end: def.tagEnd });
 
     expect(refs.map((r) => ({ raw: r.raw, prefix: r.prefix, id: r.id, embed: r.embed }))).toEqual([
       { raw: "#1104", prefix: undefined, id: 1104, embed: false },
       { raw: "!#1316", prefix: undefined, id: 1316, embed: true },
-      { raw: "FaffGames#22", prefix: "FaffGames", id: 22, embed: false },
-      { raw: "!Xurb#99", prefix: "Xurb", id: 99, embed: true },
+      { raw: "Mobile#22", prefix: "Mobile", id: 22, embed: false },
+      { raw: "!App#99", prefix: "App", id: 99, embed: true },
     ]);
   });
 
@@ -181,9 +180,9 @@ describe("matchAutoMintTrigger", () => {
       end: 17,
       prefixCode: "bm",
     });
-    expect(matchAutoMintTrigger("- [ ] New map [HF#", 18)).toEqual({
-      start: 14,
-      end: 18,
+    expect(matchAutoMintTrigger("- [ ] New theme [HF#", 20)).toEqual({
+      start: 16,
+      end: 20,
       prefixCode: "fh",
     });
     expect(matchAutoMintTrigger("- [ ] Bug [b#]", 13)).toEqual({
@@ -211,41 +210,41 @@ describe("matchAutoMintTrigger", () => {
 
 describe("tracker matching", () => {
   const trackers: TrackerConfig[] = [
-    { folder: "Alex", prefix: "Alex", nextId: 10 },
-    { folder: "Alex/FaffGames", prefix: "Faff", nextId: 50 },
-    { folder: "Xurb", prefix: "Xurb", nextId: 1600 },
+    { folder: "Work", prefix: "Work", nextId: 10 },
+    { folder: "Work/Mobile", prefix: "Mob", nextId: 50 },
+    { folder: "App", prefix: "App", nextId: 1600 },
   ];
 
   test("picks longest matching folder for nested trackers", () => {
-    expect(findTrackerForFile("Alex/FaffGames/Backlog.md", trackers)?.prefix).toBe("Faff");
-    expect(findTrackerForFile("Alex/TODO.md", trackers)?.prefix).toBe("Alex");
-    expect(findTrackerForFile("Travel/Japan.md", trackers)).toBeNull();
+    expect(findTrackerForFile("Work/Mobile/Backlog.md", trackers)?.prefix).toBe("Mob");
+    expect(findTrackerForFile("Work/TODO.md", trackers)?.prefix).toBe("Work");
+    expect(findTrackerForFile("Personal/Notes.md", trackers)).toBeNull();
   });
 
   test("matches prefixes case-insensitively and derives default prefix", () => {
-    expect(findTrackerByPrefix("xurb", trackers)?.folder).toBe("Xurb");
-    expect(findTrackerByPrefix("FAFF", trackers)?.folder).toBe("Alex/FaffGames");
-    expect(defaultPrefixForFolder("Alex/FaffGames/")).toBe("FaffGames");
+    expect(findTrackerByPrefix("app", trackers)?.folder).toBe("App");
+    expect(findTrackerByPrefix("MOB", trackers)?.folder).toBe("Work/Mobile");
+    expect(defaultPrefixForFolder("Work/Mobile/")).toBe("Mobile");
   });
 });
 
 describe("IssueIndex & filterAndSortIssues", () => {
   test("indexes files, skips code fences, resolves local + cross-folder, and allocates monotonically", async () => {
     const files: Record<string, string> = {
-      "Xurb/Backlog.md": [
-        "- [ ] Emotes [l#1316]",
-        "- [x] Pets [L#1574]",
+      "App/Backlog.md": [
+        "- [ ] Shortcuts [l#1316]",
+        "- [x] Onboarding [L#1574]",
         "```md",
         "- [ ] Fake inside code [h#9999]",
         "```",
       ].join("\n"),
-      "Xurb/Notes.md": "- [ ] Follow up on #1316",
-      "Alex/TODO.md": "- [ ] Buy groceries [#12]",
+      "App/Notes.md": "- [ ] Follow up on #1316",
+      "Work/TODO.md": "- [ ] Update docs [#12]",
     };
 
     const trackers: TrackerConfig[] = [
-      { folder: "Xurb", prefix: "Xurb", nextId: 1 },
-      { folder: "Alex", prefix: "Alex", nextId: 1 },
+      { folder: "App", prefix: "App", nextId: 1 },
+      { folder: "Work", prefix: "Work", nextId: 1 },
     ];
 
     const fakeVault = {
@@ -256,25 +255,25 @@ describe("IssueIndex & filterAndSortIssues", () => {
     const index = new IssueIndex(fakeVault as never, () => trackers);
     await index.rebuildAll();
 
-    expect(index.getMaxIdForFolder("Xurb")).toBe(1574);
-    expect(index.getCountForFolder("Xurb")).toBe(2);
+    expect(index.getMaxIdForFolder("App")).toBe(1574);
+    expect(index.getCountForFolder("App")).toBe(2);
 
-    const local = index.resolve(1316, "Xurb/Notes.md");
-    expect(local?.filePath).toBe("Xurb/Backlog.md");
+    const local = index.resolve(1316, "App/Notes.md");
+    expect(local?.filePath).toBe("App/Backlog.md");
     expect(local?.line).toBe(0);
     expect(local?.priority).toBe("L");
 
-    const cross = index.resolve(1574, "Alex/TODO.md", "xurb");
-    expect(cross?.filePath).toBe("Xurb/Backlog.md");
-    expect(cross?.title).toBe("Pets");
+    const cross = index.resolve(1574, "Work/TODO.md", "app");
+    expect(cross?.filePath).toBe("App/Backlog.md");
+    expect(cross?.title).toBe("Onboarding");
 
     expect(index.allocateNextId(trackers[0])).toBe(1575);
     expect(index.allocateNextId(trackers[0])).toBe(1576);
     expect(trackers[0].nextId).toBe(1577);
 
-    const xurbIssues = index.getIssuesForFolder("Xurb");
+    const appIssues = index.getIssuesForFolder("App");
     expect(
-      filterAndSortIssues(xurbIssues, {
+      filterAndSortIssues(appIssues, {
         statuses: new Set(["open"]),
         search: "",
         sort: "id-desc",
@@ -282,16 +281,15 @@ describe("IssueIndex & filterAndSortIssues", () => {
     ).toEqual([1316]);
 
     expect(
-      filterAndSortIssues(xurbIssues, {
+      filterAndSortIssues(appIssues, {
         statuses: new Set(["done"]),
         search: "#1574",
         sort: "id-desc",
       }).map((i) => i.id)
     ).toEqual([1574]);
 
-    // Empty status set or both selected shows all
     expect(
-      filterAndSortIssues(xurbIssues, {
+      filterAndSortIssues(appIssues, {
         statuses: new Set(["open", "done"]),
         search: "",
         sort: "id-asc",
