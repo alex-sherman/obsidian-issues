@@ -192,4 +192,42 @@ describe("ProjectIssueStore (MCP)", () => {
     store.updateIssue(1104, { body: "" });
     expect(store.getIssue(1104).details).toEqual([]);
   });
+
+  test("records createdAt, updatedAt, completedAt in .issues.json and sorts by completed-desc", () => {
+    const vault = makeTempVault();
+    const store = new ProjectIssueStore({ vaultPath: vault, project: "App", vaultName: "MyVault" });
+
+    // Create records createdAt
+    const created = store.createIssue({ file: "Backlog.md", title: "Track dates", priority: "M" });
+    expect(created.createdAt).toBeDefined();
+    expect(created.updatedAt).toBeUndefined();
+    expect(created.completedAt).toBeUndefined();
+
+    // Updating body sets updatedAt without touching completedAt
+    const edited = store.updateIssue(created.id, { body: "Added details" });
+    expect(edited.createdAt).toBe(created.createdAt);
+    expect(edited.updatedAt).toBeDefined();
+    expect(edited.completedAt).toBeUndefined();
+
+    // Completing sets completedAt and updatedAt
+    const done = store.updateIssue(created.id, { checked: true });
+    expect(done.completedAt).toBeDefined();
+    expect(done.updatedAt).toBeDefined();
+
+    // Seed an older completedAt on another issue to verify completed-desc ordering
+    const metaPath = join(vault, "App", ".issues.json");
+    const meta = JSON.parse(readFileSync(metaPath, "utf8")) as Record<string, Record<string, string>>;
+    meta["1150"] = { completedAt: "2025-01-01T00:00:00.000Z" };
+    meta["1180"] = { completedAt: "2099-01-01T00:00:00.000Z" };
+    writeFileSync(metaPath, JSON.stringify(meta, null, 2), "utf8");
+
+    const sorted = store.listIssues({ status: "all", sort: "completed-desc" }).issues;
+    expect(sorted.map((i) => i.id)).toEqual([1180, created.id, 1150, 1104]);
+
+    // Reopening clears completedAt while keeping createdAt and updatedAt
+    const reopened = store.updateIssue(created.id, { checked: false });
+    expect(reopened.createdAt).toBe(created.createdAt);
+    expect(reopened.updatedAt).toBeDefined();
+    expect(reopened.completedAt).toBeUndefined();
+  });
 });

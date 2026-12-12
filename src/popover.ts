@@ -5,6 +5,20 @@ import { setIssueCheckedOnLine, setSectionCheckboxAtIndex, type IssueDefinition 
 const prioClass = (priority: string) => `oi-priority-${priority.toLowerCase()}`;
 const kindClass = (kind: string) => `oi-kind-${kind.toLowerCase()}`;
 
+function formatTimestamp(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+function getTimestampParts(def: IssueDefinition): string[] {
+  const parts: string[] = [];
+  if (def.createdAt) parts.push(`Created ${formatTimestamp(def.createdAt)}`);
+  if (def.updatedAt) parts.push(`Updated ${formatTimestamp(def.updatedAt)}`);
+  if (def.completedAt) parts.push(`Completed ${formatTimestamp(def.completedAt)}`);
+  return parts;
+}
+
 function attachNavHandlers(el: HTMLElement, onOpen: (newLeaf: boolean) => void): void {
   el.addEventListener("mousedown", (e) => {
     if (e.button === 1) {
@@ -122,7 +136,9 @@ export function createIssueCardEl(
   if (def.priority) card.classList.add(prioClass(def.priority));
 
   const main = card.createSpan({ cls: "oi-issue-card-main" });
-  const left = main.createSpan({ cls: "oi-issue-card-left" });
+  const tsParts = getTimestampParts(def);
+  const metaTooltip = tsParts.length > 0 ? `${def.filePath}\n${tsParts.join("\n")}` : def.filePath;
+  const left = main.createSpan({ cls: "oi-issue-card-left", attr: { title: metaTooltip } });
   const top = left.createSpan({ cls: "oi-issue-card-top" });
   const statusEl = top.createSpan({
     cls: `oi-issue-card-status${plugin ? " is-toggleable" : ""}`,
@@ -161,7 +177,7 @@ export function createIssueCardEl(
   }
 
   const fileName = (def.filePath.split("/").pop() || def.filePath).replace(/\.md$/i, "");
-  left.createSpan({ cls: "oi-issue-card-meta", text: fileName, attr: { title: def.filePath } });
+  left.createSpan({ cls: "oi-issue-card-meta", text: fileName });
 
   const titleText = def.title || "(untitled issue)";
   main.createSpan({ cls: "oi-issue-card-title", text: titleText, attr: { title: titleText } });
@@ -222,6 +238,10 @@ export class IssuePopoverManager {
     this.hide();
     const card = createIssueCardEl(`#${def.id}`, def);
     card.classList.add("oi-popover");
+    const tsParts = getTimestampParts(def);
+    if (tsParts.length > 0) {
+      card.createDiv({ cls: "oi-popover-dates", text: tsParts.join(" · ") });
+    }
     document.body.appendChild(card);
     this.el = card;
 

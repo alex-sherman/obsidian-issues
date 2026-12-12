@@ -9,11 +9,16 @@ import {
   formatIssueTag,
   getFencedLines,
   getSectionEnd,
+  ISSUE_META_FILENAME,
   normalizeFolderPath,
+  parseIssueMetadataMap,
   parseTaskDefinition,
+  serializeIssueMetadataMap,
   setIssueCheckedOnLine,
   type IssueDefinition,
   type IssueKind,
+  type IssueMetadata,
+  type IssueMetadataMap,
   type IssuesPluginSettings,
   type Priority,
   type TrackerConfig,
@@ -37,6 +42,9 @@ export interface IssueRecord {
   file: string;
   /** 1-based line number */
   line: number;
+  createdAt?: string;
+  updatedAt?: string;
+  completedAt?: string;
   uri: string;
   link: string;
 }
@@ -53,6 +61,7 @@ export class ProjectIssueStore {
   readonly projectRoot: string;
   readonly prefix: string;
   private readonly dataJsonPath: string;
+  private readonly metaPath: string;
 
   constructor(opts: ProjectStoreOptions) {
     this.vaultPath = resolve(opts.vaultPath);
@@ -63,6 +72,7 @@ export class ProjectIssueStore {
     this.projectFolder = normalizeFolderPath(tracker.folder);
     this.prefix = tracker.prefix;
     this.projectRoot = resolve(this.vaultPath, this.projectFolder);
+    this.metaPath = join(this.projectRoot, ISSUE_META_FILENAME);
 
     if (!this.isInside(this.vaultPath, this.projectRoot)) {
       throw new Error(`Project folder "${this.projectFolder}" escapes vault root.`);
@@ -120,6 +130,16 @@ export class ProjectIssueStore {
     return `[${this.prefix}#${id}](${this.formatUri(id)})`;
   }
 
+  private readMeta(): IssueMetadataMap {
+    if (!existsSync(this.metaPath)) return {};
+    return parseIssueMetadataMap(readFileSync(this.metaPath, "utf8"));
+  }
+
+  private writeMeta(map: IssueMetadataMap): void {
+    mkdirSync(this.projectRoot, { recursive: true });
+    writeFileSync(this.metaPath, serializeIssueMetadataMap(map), "utf8");
+  }
+
   private toRecord(def: IssueDefinition): IssueRecord {
     const rel = this.projectFolder
       ? def.filePath.replace(new RegExp(`^${this.projectFolder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/`, "i"), "")
@@ -134,6 +154,9 @@ export class ProjectIssueStore {
       title: def.title,
       file: rel,
       line: def.line + 1,
+      ...(def.createdAt ? { createdAt: def.createdAt } : {}),
+      ...(def.updatedAt ? { updatedAt: def.updatedAt } : {}),
+      ...(def.completedAt ? { completedAt: def.completedAt } : {}),
       uri: this.formatUri(def.id),
       link: this.formatLink(def.id),
     };
@@ -156,6 +179,7 @@ export class ProjectIssueStore {
 
   private scanProject(): IssueDefinition[] {
     const defs: IssueDefinition[] = [];
+    const meta = this.readMeta();
     for (const absPath of this.walkMarkdownFiles(this.projectRoot)) {
       const vaultRel = relative(this.vaultPath, absPath).replace(/\\/g, "/");
       const lines = readFileSync(absPath, "utf8").split(/\r?\n/);
@@ -165,12 +189,16 @@ export class ProjectIssueStore {
         if (fenced.has(i)) continue;
         const parsed = parseTaskDefinition(lines[i]);
         if (parsed) {
+          const entry = meta[String(parsed.id)];
           defs.push({
             trackerFolder: this.projectFolder,
             prefix: this.prefix,
             filePath: vaultRel,
             line: i,
             ...parsed,
+            ...(entry?.createdAt ? { createdAt: entry.createdAt } : {}),
+            ...(entry?.updatedAt ? { updatedAt: entry.updatedAt } : {}),
+            ...(entry?.completedAt ? { completedAt: entry.completedAt } : {}),
           });
         }
       }
@@ -312,6 +340,11 @@ export class ProjectIssueStore {
     lines.splice(insertAt, 0, ...toInsert);
     writeFileSync(absPath, lines.join(eol) + eol, "utf8");
 
+    const now = new Date().toISOString();
+    const meta = this.readMeta();
+    meta[String(id)] = { ...meta[String(id)], createdAt: now };
+    this.writeMeta(meta);
+
     const defLine = insertAt + (needsLeadingBlank ? 1 : 0);
     const vaultRel = relative(this.vaultPath, absPath).replace(/\\/g, "/");
     const parsed = parseTaskDefinition(newLine)!;
@@ -321,6 +354,7 @@ export class ProjectIssueStore {
       filePath: vaultRel,
       line: defLine,
       ...parsed,
+      createdAt: now,
     });
   }
 
@@ -417,8 +451,21 @@ export class ProjectIssueStore {
       }
     }
 
+    let entry: IssueMetadata | undefined;
     if (changed) {
       writeFileSync(absPath, lines.join(eol), "utf8");
+      const now = new Date().toISOString();
+      const meta = this.readMeta();
+      entry = { ...(meta[String(def.id)] ?? {}), updatedAt: now };
+      if (updates.checked === true) {
+        if (!def.checked || !entry.completedAt) entry.completedAt = now;
+      } else if (updates.checked === false) {
+        delete entry.completedAt;
+      }
+      meta[String(def.id)] = entry;
+      this.writeMeta(meta);
+    } else {
+      entry = this.readMeta()[String(def.id)];
     }
 
     const parsed = parseTaskDefinition(line)!;
@@ -428,6 +475,9 @@ export class ProjectIssueStore {
       filePath: def.filePath,
       line: def.line,
       ...parsed,
+      createdAt: entry?.createdAt,
+      updatedAt: entry?.updatedAt,
+      completedAt: entry?.completedAt,
     });
   }
 

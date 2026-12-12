@@ -47,7 +47,14 @@ declare module "obsidian" {
     isRoot(): boolean;
   }
 
+  export interface DataAdapter {
+    exists(normalizedPath: string): Promise<boolean>;
+    read(normalizedPath: string): Promise<string>;
+    write(normalizedPath: string, data: string): Promise<void>;
+  }
+
   export class Vault {
+    adapter: DataAdapter;
     getMarkdownFiles(): TFile[];
     getAllLoadedFiles(): TAbstractFile[];
     getAbstractFileByPath(path: string): TAbstractFile | null;

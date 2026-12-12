@@ -40,7 +40,7 @@ const TOOLS = [
         priority: { type: "string", enum: ["C", "H", "M", "L"], description: "Filter by priority (C/H/M/L)." },
         search: { type: "string", description: "Substring search across ID, title, and file." },
         file: { type: "string", description: "Filter by file name substring." },
-        sort: { type: "string", enum: ["id-desc", "id-asc", "priority", "file"], default: "id-desc" },
+        sort: { type: "string", enum: ["id-desc", "id-asc", "priority", "completed-desc", "file"], default: "id-desc" },
         limit: { type: "integer", minimum: 1, maximum: 200, default: 50 },
       },
     },
@@ -130,7 +130,7 @@ function handleToolCall(name: string, args: Record<string, unknown>): unknown {
         priority: args.priority as string | undefined,
         search: args.search as string | undefined,
         file: args.file as string | undefined,
-        sort: (args.sort as "id-desc" | "id-asc" | "priority" | "file") ?? "id-desc",
+        sort: (args.sort as "id-desc" | "id-asc" | "priority" | "completed-desc" | "file") ?? "id-desc",
         limit: typeof args.limit === "number" ? args.limit : 50,
       });
     case "issues_get":

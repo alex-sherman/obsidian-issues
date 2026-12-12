@@ -18,6 +18,16 @@ export type Priority = (typeof PRIORITIES)[number];
 export const ISSUE_KINDS = ["B", "F"] as const;
 export type IssueKind = (typeof ISSUE_KINDS)[number];
 
+export const ISSUE_META_FILENAME = ".issues.json";
+
+export interface IssueMetadata {
+  createdAt?: string;
+  updatedAt?: string;
+  completedAt?: string;
+}
+
+export type IssueMetadataMap = Record<string, IssueMetadata>;
+
 export interface IssueDefinition {
   trackerFolder: string;
   prefix: string;
@@ -34,6 +44,9 @@ export interface IssueDefinition {
   tagEnd: number;
   /** Markdown body underneath a section header issue, if any */
   body?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  completedAt?: string;
 }
 
 export interface IssueReferenceMatch {
@@ -125,6 +138,43 @@ export function formatIssueTag(
 
 export function normalizeFolderPath(folder: string): string {
   return folder.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+}
+
+export function issueMetaPathForFolder(folder: string): string {
+  const norm = normalizeFolderPath(folder);
+  return norm ? `${norm}/${ISSUE_META_FILENAME}` : ISSUE_META_FILENAME;
+}
+
+export function parseIssueMetadataMap(raw: string): IssueMetadataMap {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: IssueMetadataMap = {};
+    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!val || typeof val !== "object" || Array.isArray(val)) continue;
+      const obj = val as Record<string, unknown>;
+      const entry: IssueMetadata = {};
+      if (typeof obj.createdAt === "string") entry.createdAt = obj.createdAt;
+      if (typeof obj.updatedAt === "string") entry.updatedAt = obj.updatedAt;
+      if (typeof obj.completedAt === "string") entry.completedAt = obj.completedAt;
+      if (entry.createdAt || entry.updatedAt || entry.completedAt) out[key] = entry;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function serializeIssueMetadataMap(map: IssueMetadataMap): string {
+  const sorted: IssueMetadataMap = {};
+  const keys = Object.keys(map).sort((a, b) => Number(a) - Number(b) || a.localeCompare(b));
+  for (const key of keys) {
+    const entry = map[key];
+    if (entry && (entry.createdAt || entry.updatedAt || entry.completedAt)) {
+      sorted[key] = entry;
+    }
+  }
+  return JSON.stringify(sorted, null, 2) + "\n";
 }
 
 export function defaultPrefixForFolder(folder: string): string {

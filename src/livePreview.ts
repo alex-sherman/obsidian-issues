@@ -60,7 +60,10 @@ class IssueLinkWidget extends WidgetType {
       other.def?.title === this.def?.title &&
       other.def?.kind === this.def?.kind &&
       other.def?.priority === this.def?.priority &&
-      other.def?.body === this.def?.body
+      other.def?.body === this.def?.body &&
+      other.def?.createdAt === this.def?.createdAt &&
+      other.def?.updatedAt === this.def?.updatedAt &&
+      other.def?.completedAt === this.def?.completedAt
     );
   }
   toDOM(): HTMLElement {
@@ -123,8 +126,10 @@ export function createLivePreviewExtension(plugin: ObsidianIssuesPlugin): unknow
         const trigger = matchAutoMintTrigger(line.text, range.from - line.from);
         if (!trigger || getFencedLineNumbers(state, line.number).has(line.number - 1)) return;
 
-        const insert = `[${trigger.prefixCode}#${plugin.index.allocateNextId(tracker)}]`;
+        const nextId = plugin.index.allocateNextId(tracker);
+        const insert = `[${trigger.prefixCode}#${nextId}]`;
         void plugin.saveSettings();
+        void plugin.index.recordCreated(tracker.folder, nextId);
 
         const from = line.from + trigger.start;
         const to = line.from + trigger.end;

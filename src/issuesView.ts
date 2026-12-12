@@ -182,6 +182,7 @@ export class IssuesView extends ItemView {
       ["id-desc", "Newest #"],
       ["id-asc", "Oldest #"],
       ["priority", "Priority"],
+      ["completed-desc", "Completed"],
       ["file", "By file"],
     ] as Array<[SortMode, string]>) {
       const opt = sortSelect.createEl("option", { value: val, text: label });
