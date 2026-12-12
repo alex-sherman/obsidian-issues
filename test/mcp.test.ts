@@ -138,4 +138,58 @@ describe("ProjectIssueStore (MCP)", () => {
       "- [ ] Custom keybindings [#1104]"
     );
   });
+
+  test("creates and updates body for both heading and list issues", () => {
+    const vault = makeTempVault();
+    const store = new ProjectIssueStore({ vaultPath: vault, project: "App", vaultName: "MyVault" });
+
+    // Create a heading issue with body
+    const headingIssue = store.createIssue({
+      file: "Backlog.md",
+      title: "Offline sync",
+      kind: "F",
+      priority: "M",
+      heading: 2,
+      body: "Queue writes locally.\n- [ ] Retry on reconnect",
+    });
+    expect(headingIssue.id).toBe(1200);
+    expect(store.getIssue(1200).details).toEqual(["Queue writes locally.", "- [ ] Retry on reconnect"]);
+
+    // Add another heading after it to verify section boundary & blank line preservation
+    const nextHeading = store.createIssue({
+      file: "Backlog.md",
+      title: "Telemetry",
+      heading: 2,
+      body: "Basic metrics.",
+    });
+    expect(nextHeading.id).toBe(1201);
+
+    // Replace heading issue body (including a sub-heading)
+    store.updateIssue(1200, {
+      body: "Updated summary.\n### Edge cases\n- [ ] Conflict resolution",
+    });
+    expect(store.getIssue(1200).details).toEqual([
+      "Updated summary.",
+      "### Edge cases",
+      "- [ ] Conflict resolution",
+    ]);
+    // Neighboring heading untouched
+    expect(store.getIssue(1201).details).toEqual(["Basic metrics."]);
+
+    // Clear heading issue body
+    store.updateIssue(1200, { body: "" });
+    expect(store.getIssue(1200).details).toEqual([]);
+    expect(store.getIssue(1201).details).toEqual(["Basic metrics."]);
+
+    // Update list issue body with unindented lines (auto-indented preserving relative nesting)
+    store.updateIssue(1104, { body: "- [ ] Command palette\n  - [ ] Fuzzy match" });
+    expect(store.getIssue(1104).details).toEqual([
+      "  - [ ] Command palette",
+      "    - [ ] Fuzzy match",
+    ]);
+
+    // Clear list issue body
+    store.updateIssue(1104, { body: "" });
+    expect(store.getIssue(1104).details).toEqual([]);
+  });
 });

@@ -36,10 +36,10 @@ Add to your project's MCP config (e.g. `.gemini/mcp.json` or Antigravity project
 ```
 
 Tools exposed (strictly isolated to `--project`):
-- `issues_list` — list/filter issues (`status`, `priority`, `search`, `file`, `sort`, `limit`)
-- `issues_get` — get full details + indented sub-bullets for an issue
-- `issues_create` — mint the next monotonic ID and append a new issue (optionally under a `section` heading)
-- `issues_update` — update an issue's `title`, `priority` (`C`/`H`/`M`/`L` or `""` to clear), and/or `checked` state
+- `issues_list` — list/filter issues (`status`, `kind`, `priority`, `search`, `file`, `sort`, `limit`)
+- `issues_get` — get full details + section body / indented sub-bullets for an issue
+- `issues_create` — mint the next monotonic ID and append a new issue (list item or `heading` level 1–6, with optional `section` and `body`)
+- `issues_update` — update an issue's `title`, `kind` (`B`/`F` or `""`), `priority` (`C`/`H`/`M`/`L` or `""`), `checked` state, and/or `body` (`""` to clear)
 
 ## Build & Test
 

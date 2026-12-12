@@ -69,12 +69,22 @@ const TOOLS = [
         priority: { type: "string", enum: ["C", "H", "M", "L"], description: "Optional priority (C/H/M/L)." },
         section: { type: "string", description: "Optional heading name to insert under." },
         checkbox: { type: "boolean", default: true, description: "Use '- [ ]' checkbox (default true) or '-' bullet." },
+        heading: {
+          type: "integer",
+          minimum: 1,
+          maximum: 6,
+          description: "Optional heading level (1-6) to create a heading-style issue instead of a list item.",
+        },
+        body: {
+          type: "string",
+          description: "Optional markdown body (section content for heading issues, or indented block for list issues).",
+        },
       },
     },
   },
   {
     name: "issues_update",
-    description: `Update an issue's title, kind (B/F or "" to clear), priority (C/H/M/L or "" to clear), and/or completion state in "${store.prefix}". ${LINK_RULE}`,
+    description: `Update an issue's title, kind (B/F or "" to clear), priority (C/H/M/L or "" to clear), completion state, and/or body in "${store.prefix}". ${LINK_RULE}`,
     inputSchema: {
       type: "object",
       required: ["id"],
@@ -92,6 +102,10 @@ const TOOLS = [
           description: 'New priority ("C", "H", "M", "L", or "" to remove priority).',
         },
         checked: { type: "boolean", description: "Completion state (true = done, false = open)." },
+        body: {
+          type: "string",
+          description: 'Replace the issue body (section content for heading issues, or indented block for list issues; "" to clear).',
+        },
       },
     },
   },
@@ -129,6 +143,8 @@ function handleToolCall(name: string, args: Record<string, unknown>): unknown {
         priority: args.priority as string | undefined,
         section: args.section as string | undefined,
         checkbox: typeof args.checkbox === "boolean" ? args.checkbox : true,
+        heading: typeof args.heading === "number" ? args.heading : undefined,
+        body: typeof args.body === "string" ? args.body : undefined,
       });
     case "issues_update":
       return store.updateIssue(args.id as string | number, {
@@ -136,6 +152,7 @@ function handleToolCall(name: string, args: Record<string, unknown>): unknown {
         kind: typeof args.kind === "string" ? args.kind : undefined,
         priority: typeof args.priority === "string" ? args.priority : undefined,
         checked: typeof args.checked === "boolean" ? args.checked : undefined,
+        body: typeof args.body === "string" ? args.body : undefined,
       });
     default:
       throw new Error(`Unknown tool: ${name}`);

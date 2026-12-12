@@ -8,6 +8,7 @@ import {
   extractSectionBody,
   formatIssueTag,
   getFencedLines,
+  getSectionEnd,
   normalizeFolderPath,
   parseTaskDefinition,
   setIssueCheckedOnLine,
@@ -253,6 +254,8 @@ export class ProjectIssueStore {
     priority?: string;
     section?: string;
     checkbox?: boolean;
+    heading?: number;
+    body?: string;
   }): IssueRecord {
     const title = opts.title.trim();
     if (!title) throw new Error("Issue title cannot be empty.");
@@ -267,10 +270,15 @@ export class ProjectIssueStore {
       throw new Error(`Invalid priority "${opts.priority}". Use C, H, M, or L.`);
     }
 
+    if (opts.heading !== undefined && (!Number.isInteger(opts.heading) || opts.heading < 1 || opts.heading > 6)) {
+      throw new Error(`Invalid heading level "${opts.heading}". Use an integer from 1 to 6.`);
+    }
+
     const absPath = this.resolveProjectFile(opts.file);
     const id = this.allocateAndPersistNextId();
     const tag = formatIssueTag(id, { kind, priority });
-    const prefix = opts.checkbox === false ? "-" : "- [ ]";
+    const isHeading = opts.heading !== undefined;
+    const prefix = isHeading ? "#".repeat(opts.heading!) : opts.checkbox === false ? "-" : "- [ ]";
     const newLine = `${prefix} ${title} ${tag}`;
 
     mkdirSync(resolve(absPath, ".."), { recursive: true });
@@ -298,23 +306,58 @@ export class ProjectIssueStore {
       while (insertAt > 0 && lines[insertAt - 1].trim() === "") insertAt--;
     }
 
-    lines.splice(insertAt, 0, newLine);
+    const bodyLines = opts.body !== undefined ? this.prepareBodyLines(opts.body, isHeading ? null : 0) : [];
+    const needsLeadingBlank = isHeading && insertAt > 0 && lines[insertAt - 1].trim() !== "";
+    const toInsert = [...(needsLeadingBlank ? [""] : []), newLine, ...bodyLines];
+    lines.splice(insertAt, 0, ...toInsert);
     writeFileSync(absPath, lines.join(eol) + eol, "utf8");
 
+    const defLine = insertAt + (needsLeadingBlank ? 1 : 0);
     const vaultRel = relative(this.vaultPath, absPath).replace(/\\/g, "/");
     const parsed = parseTaskDefinition(newLine)!;
     return this.toRecord({
       trackerFolder: this.projectFolder,
       prefix: this.prefix,
       filePath: vaultRel,
-      line: insertAt,
+      line: defLine,
       ...parsed,
     });
   }
 
+  private prepareBodyLines(raw: string, baseIndent: number | null): string[] {
+    if (!raw.trim()) return [];
+    const trimmed = raw.replace(/\r\n/g, "\n").replace(/^(?:[ \t]*\n)+|(?:\n[ \t]*)+$/g, "");
+    const lines = trimmed.split("\n");
+    if (baseIndent === null) return lines;
+
+    const minIndent = lines
+      .filter((l) => l.trim() !== "")
+      .reduce((min, l) => Math.min(min, l.match(/^(\s*)/)![1].length), Infinity);
+    const shift = minIndent <= baseIndent ? baseIndent + 2 - minIndent : 0;
+    return shift > 0 ? lines.map((l) => (l.trim() === "" ? "" : " ".repeat(shift) + l)) : lines;
+  }
+
+  private getBodyRange(lines: readonly string[], defLine: number): { end: number; baseIndent: number | null } {
+    const sectionEnd = getSectionEnd(lines, defLine, getFencedLines(lines));
+    if (sectionEnd !== null) {
+      let end = sectionEnd;
+      while (end > defLine + 1 && lines[end - 1].trim() === "") end--;
+      return { end, baseIndent: null };
+    }
+
+    const baseIndent = (lines[defLine] ?? "").match(/^(\s*)/)?.[1].length ?? 0;
+    let end = defLine + 1;
+    while (end < lines.length && lines[end].trim() !== "") {
+      const indent = lines[end].match(/^(\s*)/)?.[1].length ?? 0;
+      if (indent <= baseIndent) break;
+      end++;
+    }
+    return { end, baseIndent };
+  }
+
   updateIssue(
     rawId: string | number,
-    updates: { title?: string; kind?: string; priority?: string; checked?: boolean }
+    updates: { title?: string; kind?: string; priority?: string; checked?: boolean; body?: string }
   ): IssueRecord {
     const id = this.parseIdArg(rawId);
     const def = this.scanProject().find((d) => d.id === id);
@@ -361,8 +404,20 @@ export class ProjectIssueStore {
       line = updated;
     }
 
-    if (line !== lines[def.line]) {
-      lines[def.line] = line;
+    let changed = line !== lines[def.line];
+    lines[def.line] = line;
+
+    if (updates.body !== undefined) {
+      const { end, baseIndent } = this.getBodyRange(lines, def.line);
+      const nextBody = this.prepareBodyLines(updates.body, baseIndent);
+      const prevBody = lines.slice(def.line + 1, end);
+      if (nextBody.length !== prevBody.length || nextBody.some((l, i) => l !== prevBody[i])) {
+        lines.splice(def.line + 1, end - (def.line + 1), ...nextBody);
+        changed = true;
+      }
+    }
+
+    if (changed) {
       writeFileSync(absPath, lines.join(eol), "utf8");
     }
 

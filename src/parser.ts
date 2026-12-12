@@ -178,7 +178,7 @@ export function getFencedLines(lines: readonly string[]): Set<number> {
   return fenced;
 }
 
-function getSectionEnd(
+export function getSectionEnd(
   lines: readonly string[],
   headingLine: number,
   fenced: ReadonlySet<number>
