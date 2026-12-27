@@ -300,4 +300,45 @@ describe("ProjectIssueStore (MCP)", () => {
     const afterRemoveRef = store.removeFromList("home", 1104);
     expect(afterRemoveRef.itemCount).toBe(0);
   });
+
+  test("root tracker MCP excludes nested tracker folders for issues, lists, and create", () => {
+    const vault = makeTempVault();
+    writeFileSync(
+      join(vault, ".obsidian", "plugins", "obsidian-issues", "data.json"),
+      JSON.stringify({
+        trackers: [
+          { folder: "", prefix: "Root", nextId: 10 },
+          { folder: "App", prefix: "App", nextId: 1200 },
+          { folder: "Private", prefix: "Private", nextId: 50 },
+        ],
+      }),
+      "utf8"
+    );
+    writeFileSync(
+      join(vault, "Inbox.md"),
+      "## Top [$rootlist]\n- [ ] Root task [m#1]\n",
+      "utf8"
+    );
+    writeFileSync(
+      join(vault, "App", "Board.md"),
+      "## App List [$applist]\n- [ ] App task [h#1199]\n",
+      "utf8"
+    );
+
+    const rootStore = new ProjectIssueStore({ vaultPath: vault, project: "Root", vaultName: "MyVault" });
+
+    // Only sees root issues and root lists, never App/ or Private/
+    expect(rootStore.listIssues({ status: "all" }).issues.map((i) => i.ref)).toEqual(["Root#1"]);
+    expect(rootStore.listLists().lists.map((l) => l.name)).toEqual(["rootlist"]);
+
+    // Rejects creating issues directly inside a nested tracker folder
+    expect(() => rootStore.createIssue({ file: "App/Backlog.md", title: "Sneak in" })).toThrow(
+      /nested project/i
+    );
+
+    // Nested tracker still sees its own issues normally
+    const appStore = new ProjectIssueStore({ vaultPath: vault, project: "App", vaultName: "MyVault" });
+    expect(appStore.listIssues({ status: "all" }).issues.map((i) => i.id)).toContain(1199);
+    expect(appStore.listIssues({ status: "all" }).issues.some((i) => i.id === 1)).toBe(false);
+  });
 });

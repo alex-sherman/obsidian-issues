@@ -6,6 +6,7 @@ import {
   expandKindCode,
   expandPriorityCode,
   extractSectionBody,
+  findTrackerForFile,
   formatIssueTag,
   getFencedLines,
   getSectionEnd,
@@ -151,6 +152,11 @@ export class ProjectIssueStore {
     if (!this.isInside(this.projectRoot, abs)) {
       throw new Error(`Access denied: "${relPath}" is outside project "${this.prefix}".`);
     }
+    const trackers = this.readDataJson()?.trackers ?? [];
+    const owner = findTrackerForFile(relative(this.vaultPath, abs).replace(/\\/g, "/"), trackers);
+    if (owner && normalizeFolderPath(owner.folder).toLowerCase() !== this.projectFolder.toLowerCase()) {
+      throw new Error(`Access denied: "${relPath}" belongs to nested project "${owner.prefix}".`);
+    }
     return abs;
   }
 
@@ -199,16 +205,25 @@ export class ProjectIssueStore {
     };
   }
 
-  private walkMarkdownFiles(dir: string): string[] {
+  private belongsToThisProject(absPath: string, trackers: readonly TrackerConfig[]): boolean {
+    if (trackers.length === 0) return true;
+    const vaultRel = relative(this.vaultPath, absPath).replace(/\\/g, "/");
+    const owner = findTrackerForFile(vaultRel, trackers);
+    return !owner || normalizeFolderPath(owner.folder).toLowerCase() === this.projectFolder.toLowerCase();
+  }
+
+  private walkMarkdownFiles(dir: string, trackers?: readonly TrackerConfig[]): string[] {
     if (!existsSync(dir)) return [];
+    const activeTrackers = trackers ?? this.readDataJson()?.trackers ?? [];
     const results: string[] = [];
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (entry.name.startsWith(".")) continue;
       const full = join(dir, entry.name);
       if (entry.isDirectory()) {
-        results.push(...this.walkMarkdownFiles(full));
+        if (!this.belongsToThisProject(full, activeTrackers)) continue;
+        results.push(...this.walkMarkdownFiles(full, activeTrackers));
       } else if (entry.isFile() && entry.name.toLowerCase().endsWith(".md")) {
-        results.push(full);
+        if (this.belongsToThisProject(full, activeTrackers)) results.push(full);
       }
     }
     return results;
