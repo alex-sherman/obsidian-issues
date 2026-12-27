@@ -77,10 +77,28 @@ export interface AutoMintMatch {
   prefixCode: string;
 }
 
+export interface ParsedListTag {
+  name: string;
+  title: string;
+  contentStart: number;
+  tagStart: number;
+  tagEnd: number;
+}
+
+export interface FlatListItem {
+  start: number;
+  end: number;
+  line: string;
+  def: ParsedTaskDefinition | null;
+  ref: IssueReferenceMatch | null;
+}
+
 const TASK_LINE_RE = /^(\s*(?:[-*+]|\d+\.)\s+\[([ xX])\]\s+)(.*)$/;
 const BULLET_LINE_RE = /^(\s*(?:[-*+]|\d+\.)\s+)(.*)$/;
 const HEADING_LINE_RE = /^(\s*#{1,6}\s+)(.*)$/;
 const BRACKET_TAG_RE = /\[([xchmlbf]{0,3})#(\d+)\](?!\()/gi;
+const LIST_TAG_RE = /\[\$([A-Za-z][A-Za-z0-9_-]*)\](?!\()/g;
+const TOP_LIST_ITEM_RE = /^(?:[-*+]|\d+\.)\s+/;
 const ISSUE_REF_RE = /(?:^|[^\w/#&!])(!)?(?:([A-Za-z][A-Za-z0-9_-]*)#(\d+)|#(\d+))(?![\w#])/g;
 const IGNORED_SPAN_RE = /`+[^`]*`+|\[[^\]]*\]\([^)\s]+\)|https?:\/\/\S+/g;
 const FENCE_RE = /^\s*(`{3,}|~{3,})/;
@@ -311,6 +329,55 @@ export function parseTaskDefinition(line: string): ParsedTaskDefinition | null {
     };
   }
   return null;
+}
+
+export function parseListHeading(line: string): ParsedListTag | null {
+  const headingMatch = HEADING_LINE_RE.exec(line);
+  if (!headingMatch) return null;
+  const prefixLen = headingMatch[1].length;
+  const ignored = getIgnoredSpans(line);
+
+  LIST_TAG_RE.lastIndex = prefixLen;
+  let m: RegExpExecArray | null;
+  while ((m = LIST_TAG_RE.exec(line)) !== null) {
+    const start = m.index;
+    const end = start + m[0].length;
+    if (overlapsAny(start, end, ignored)) continue;
+
+    const title = (line.slice(prefixLen, start) + " " + line.slice(end))
+      .replace(/\s+/g, " ")
+      .replace(/\*\*(.*?)\*\*/g, "$1")
+      .replace(/__(.*?)__/g, "$1")
+      .trim();
+
+    return { name: m[1], title, contentStart: prefixLen, tagStart: start, tagEnd: end };
+  }
+  return null;
+}
+
+export function parseFlatListItems(
+  lines: readonly string[],
+  headingLine: number,
+  fenced: ReadonlySet<number> = getFencedLines(lines)
+): { start: number; end: number; items: FlatListItem[] } {
+  const start = headingLine + 1;
+  const sectionEnd = getSectionEnd(lines, headingLine, fenced) ?? start;
+  const items: FlatListItem[] = [];
+  let i = start;
+
+  while (i < sectionEnd && !fenced.has(i) && TOP_LIST_ITEM_RE.test(lines[i])) {
+    const itemStart = i;
+    const firstLine = lines[i];
+    i++;
+    while (i < sectionEnd && !fenced.has(i) && /^\s+\S/.test(lines[i])) {
+      i++;
+    }
+    const def = parseTaskDefinition(firstLine);
+    const ref = def ? null : (findIssueReferences(firstLine)[0] ?? null);
+    items.push({ start: itemStart, end: i, line: firstLine, def, ref });
+  }
+
+  return { start, end: i, items };
 }
 
 export function findIssueReferences(

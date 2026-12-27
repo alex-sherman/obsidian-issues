@@ -230,4 +230,74 @@ describe("ProjectIssueStore (MCP)", () => {
     expect(reopened.updatedAt).toBeDefined();
     expect(reopened.completedAt).toBeUndefined();
   });
+
+  test("discovers named [$list] headings and supports add (ref + mint), remove, and reorder", () => {
+    const vault = makeTempVault();
+    writeFileSync(
+      join(vault, "App", "Board.md"),
+      [
+        "## Up Next [$todo]",
+        "",
+        "## Home [$home]",
+        "- !#1104",
+        "- [ ] Clean desk [l#1190]",
+        "  - wipe monitor",
+        "",
+        "Some prose below.",
+      ].join("\n") + "\n",
+      "utf8"
+    );
+
+    const store = new ProjectIssueStore({ vaultPath: vault, project: "App", vaultName: "MyVault" });
+
+    // Discover lists
+    const allLists = store.listLists();
+    expect(allLists.total).toBe(2);
+    expect(allLists.lists.map((l) => [l.name, l.itemCount])).toEqual([
+      ["todo", 0],
+      ["home", 2],
+    ]);
+
+    // Never creates missing lists
+    expect(() => store.addToList("missing", { id: 1104 })).toThrow(/not found/i);
+
+    // Adding to an empty list creates the flat list directly under the heading
+    const addedRef = store.addToList("$todo", { id: 1180 });
+    expect(addedRef.itemCount).toBe(1);
+    expect(addedRef.added.type).toBe("reference");
+    expect(addedRef.added.raw).toBe("- !#1180");
+    expect(addedRef.added.issue?.title).toBe("Fix timeout");
+
+    // Minting a new issue directly into the list
+    const minted = store.addToList("todo", {
+      title: "Add dark theme toggle",
+      kind: "F",
+      priority: "H",
+      position: 0,
+    });
+    expect(minted.itemCount).toBe(2);
+    expect(minted.added.type).toBe("definition");
+    expect(minted.added.id).toBe(1200);
+    expect(minted.added.raw).toBe("- [ ] Add dark theme toggle [fh#1200]");
+    expect(minted.items.map((i) => i.id)).toEqual([1200, 1180]);
+
+    // Reject duplicate existing ref
+    expect(() => store.addToList("todo", { id: "#1180" })).toThrow(/already in list/i);
+
+    // Reorder preserves sub-bullets on inline definitions and puts unmentioned items last
+    const reordered = store.reorderList("home", [1190]);
+    expect(reordered.items.map((i) => i.id)).toEqual([1190, 1104]);
+    const boardAfterReorder = readFileSync(join(vault, "App", "Board.md"), "utf8");
+    expect(boardAfterReorder).toContain(
+      "## Home [$home]\n- [ ] Clean desk [l#1190]\n  - wipe monitor\n- !#1104\n\nSome prose below."
+    );
+
+    // Remove both an inline definition (with its sub-bullet) and a ref
+    const afterRemoveDef = store.removeFromList("home", "App#1190");
+    expect(afterRemoveDef.items.map((i) => i.id)).toEqual([1104]);
+    expect(readFileSync(join(vault, "App", "Board.md"), "utf8")).not.toContain("wipe monitor");
+
+    const afterRemoveRef = store.removeFromList("home", 1104);
+    expect(afterRemoveRef.itemCount).toBe(0);
+  });
 });

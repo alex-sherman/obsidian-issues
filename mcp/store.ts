@@ -11,10 +11,13 @@ import {
   getSectionEnd,
   ISSUE_META_FILENAME,
   normalizeFolderPath,
+  parseFlatListItems,
   parseIssueMetadataMap,
+  parseListHeading,
   parseTaskDefinition,
   serializeIssueMetadataMap,
   setIssueCheckedOnLine,
+  type FlatListItem,
   type IssueDefinition,
   type IssueKind,
   type IssueMetadata,
@@ -52,6 +55,40 @@ export interface IssueRecord {
 export interface IssueDetailRecord extends IssueRecord {
   /** Indented sub-bullets / notes directly under this issue */
   details: string[];
+}
+
+export interface ListItemRecord {
+  index: number;
+  type: "definition" | "reference" | "other";
+  line: number;
+  raw: string;
+  ref?: string;
+  id?: number;
+  issue?: IssueRecord;
+}
+
+export interface ListSummaryRecord {
+  name: string;
+  tag: string;
+  title: string;
+  file: string;
+  line: number;
+  itemCount: number;
+}
+
+export interface ListDetailRecord extends ListSummaryRecord {
+  items: ListItemRecord[];
+}
+
+interface ScannedList {
+  name: string;
+  title: string;
+  file: string;
+  absPath: string;
+  line: number;
+  start: number;
+  end: number;
+  items: FlatListItem[];
 }
 
 export class ProjectIssueStore {
@@ -496,5 +533,243 @@ export class ProjectIssueStore {
       writeFileSync(this.dataJsonPath, JSON.stringify(saved, null, 2), "utf8");
     }
     return next;
+  }
+
+  private parseRefKey(raw: string | number): { prefix: string; displayPrefix?: string; id: number } {
+    if (typeof raw === "number" && Number.isFinite(raw)) {
+      return { prefix: this.prefix.toLowerCase(), id: Math.trunc(raw) };
+    }
+    const str = String(raw).trim().replace(/^!/, "");
+    const m = /^(?:([A-Za-z][A-Za-z0-9_-]*)#)?#?(\d+)$/.exec(str);
+    if (!m) throw new Error(`Invalid issue reference: "${raw}".`);
+    const id = Number.parseInt(m[2], 10);
+    return {
+      prefix: (m[1] ?? this.prefix).toLowerCase(),
+      displayPrefix: m[1] || undefined,
+      id,
+    };
+  }
+
+  private itemKey(item: FlatListItem): string | null {
+    if (item.def) return `${this.prefix.toLowerCase()}#${item.def.id}`;
+    if (item.ref) return `${(item.ref.prefix ?? this.prefix).toLowerCase()}#${item.ref.id}`;
+    return null;
+  }
+
+  private scanLists(): ScannedList[] {
+    const results: ScannedList[] = [];
+    for (const absPath of this.walkMarkdownFiles(this.projectRoot)) {
+      const rel = relative(this.projectRoot, absPath).replace(/\\/g, "/");
+      const lines = readFileSync(absPath, "utf8").split(/\r?\n/);
+      const fenced = getFencedLines(lines);
+
+      for (let i = 0; i < lines.length; i++) {
+        if (fenced.has(i)) continue;
+        const parsed = parseListHeading(lines[i]);
+        if (!parsed) continue;
+        const flat = parseFlatListItems(lines, i, fenced);
+        results.push({
+          name: parsed.name,
+          title: parsed.title,
+          file: rel,
+          absPath,
+          line: i,
+          start: flat.start,
+          end: flat.end,
+          items: flat.items,
+        });
+      }
+    }
+    return results;
+  }
+
+  private findList(rawName: string): ScannedList {
+    const target = rawName.trim().replace(/^\$/, "").toLowerCase();
+    if (!target) throw new Error("List name cannot be empty.");
+    const match = this.scanLists().find((l) => l.name.toLowerCase() === target);
+    if (!match) {
+      throw new Error(`List "$${target}" not found in project "${this.prefix}".`);
+    }
+    return match;
+  }
+
+  private toListDetail(list: ScannedList): ListDetailRecord {
+    const issuesById = new Map(this.scanProject().map((d) => [d.id, this.toRecord(d)]));
+    const items: ListItemRecord[] = list.items.map((item, index) => {
+      if (item.def) {
+        return {
+          index,
+          type: "definition",
+          line: item.start + 1,
+          raw: item.line,
+          ref: `${this.prefix}#${item.def.id}`,
+          id: item.def.id,
+          issue: issuesById.get(item.def.id),
+        };
+      }
+      if (item.ref) {
+        const isLocal = !item.ref.prefix || item.ref.prefix.toLowerCase() === this.prefix.toLowerCase();
+        const refPrefix = isLocal ? this.prefix : item.ref.prefix!;
+        return {
+          index,
+          type: "reference",
+          line: item.start + 1,
+          raw: item.line,
+          ref: `${refPrefix}#${item.ref.id}`,
+          id: item.ref.id,
+          ...(isLocal ? { issue: issuesById.get(item.ref.id) } : {}),
+        };
+      }
+      return { index, type: "other", line: item.start + 1, raw: item.line };
+    });
+
+    return {
+      name: list.name,
+      tag: `[$${list.name}]`,
+      title: list.title,
+      file: list.file,
+      line: list.line + 1,
+      itemCount: items.length,
+      items,
+    };
+  }
+
+  listLists(): { project: string; total: number; lists: ListSummaryRecord[] } {
+    const lists = this.scanLists().map((l) => ({
+      name: l.name,
+      tag: `[$${l.name}]`,
+      title: l.title,
+      file: l.file,
+      line: l.line + 1,
+      itemCount: l.items.length,
+    }));
+    return { project: this.prefix, total: lists.length, lists };
+  }
+
+  getList(name: string): ListDetailRecord {
+    return this.toListDetail(this.findList(name));
+  }
+
+  addToList(
+    name: string,
+    opts: {
+      id?: string | number;
+      title?: string;
+      kind?: string;
+      priority?: string;
+      checkbox?: boolean;
+      embed?: boolean;
+      position?: number;
+    }
+  ): ListDetailRecord & { added: ListItemRecord } {
+    const hasId = opts.id !== undefined && String(opts.id).trim() !== "";
+    const hasTitle = opts.title !== undefined && opts.title.trim() !== "";
+    if (hasId === hasTitle) {
+      throw new Error('Provide either "id" (existing issue) or "title" (mint new issue), not both.');
+    }
+
+    const list = this.findList(name);
+    const content = readFileSync(list.absPath, "utf8");
+    const eol = content.includes("\r\n") ? "\r\n" : "\n";
+    const lines = content.split(/\r?\n/);
+
+    let newLine: string;
+    let addedIndex: number;
+
+    if (hasId) {
+      const ref = this.parseRefKey(opts.id!);
+      const key = `${ref.prefix}#${ref.id}`;
+      if (list.items.some((item) => this.itemKey(item) === key)) {
+        throw new Error(`Issue "${key}" is already in list "$${list.name}".`);
+      }
+      const isLocal = ref.prefix === this.prefix.toLowerCase();
+      if (isLocal && !this.scanProject().some((d) => d.id === ref.id)) {
+        throw new Error(`Issue ${this.prefix}#${ref.id} not found.`);
+      }
+      const bang = opts.embed === false ? "" : "!";
+      const refText = isLocal ? `#${ref.id}` : `${ref.displayPrefix}#${ref.id}`;
+      newLine = `- ${bang}${refText}`;
+    } else {
+      const title = opts.title!.trim();
+      const kind = opts.kind?.trim() ? expandKindCode(opts.kind) : undefined;
+      if (opts.kind?.trim() && !kind) {
+        throw new Error(`Invalid kind "${opts.kind}". Use B (bug) or F (feature).`);
+      }
+      const priority = opts.priority?.trim() ? expandPriorityCode(opts.priority) : undefined;
+      if (opts.priority?.trim() && !priority) {
+        throw new Error(`Invalid priority "${opts.priority}". Use C, H, M, or L.`);
+      }
+
+      const id = this.allocateAndPersistNextId();
+      const tag = formatIssueTag(id, { kind, priority });
+      const prefix = opts.checkbox === false ? "-" : "- [ ]";
+      newLine = `${prefix} ${title} ${tag}`;
+
+      const now = new Date().toISOString();
+      const meta = this.readMeta();
+      meta[String(id)] = { ...meta[String(id)], createdAt: now };
+      this.writeMeta(meta);
+    }
+
+    const pos =
+      opts.position !== undefined && Number.isFinite(opts.position)
+        ? Math.max(0, Math.min(Math.trunc(opts.position), list.items.length))
+        : list.items.length;
+    addedIndex = pos;
+    const insertLine = pos < list.items.length ? list.items[pos].start : list.end;
+    lines.splice(insertLine, 0, newLine);
+    writeFileSync(list.absPath, lines.join(eol), "utf8");
+
+    const updated = this.getList(list.name);
+    return { ...updated, added: updated.items[addedIndex] };
+  }
+
+  removeFromList(name: string, target: string | number): ListDetailRecord {
+    const list = this.findList(name);
+    const ref = this.parseRefKey(target);
+    const key = `${ref.prefix}#${ref.id}`;
+    const item = list.items.find((it) => this.itemKey(it) === key);
+    if (!item) {
+      throw new Error(`Issue "${target}" not found in list "$${list.name}".`);
+    }
+
+    const content = readFileSync(list.absPath, "utf8");
+    const eol = content.includes("\r\n") ? "\r\n" : "\n";
+    const lines = content.split(/\r?\n/);
+    lines.splice(item.start, item.end - item.start);
+    writeFileSync(list.absPath, lines.join(eol), "utf8");
+
+    return this.getList(list.name);
+  }
+
+  reorderList(name: string, order: Array<string | number>): ListDetailRecord {
+    const list = this.findList(name);
+    const content = readFileSync(list.absPath, "utf8");
+    const eol = content.includes("\r\n") ? "\r\n" : "\n";
+    const lines = content.split(/\r?\n/);
+
+    const used = new Set<number>();
+    const ordered: FlatListItem[] = [];
+
+    for (const raw of order) {
+      const ref = this.parseRefKey(raw);
+      const key = `${ref.prefix}#${ref.id}`;
+      const idx = list.items.findIndex((it, i) => !used.has(i) && this.itemKey(it) === key);
+      if (idx === -1) {
+        throw new Error(`Issue "${raw}" not found in list "$${list.name}".`);
+      }
+      used.add(idx);
+      ordered.push(list.items[idx]);
+    }
+
+    list.items.forEach((it, i) => {
+      if (!used.has(i)) ordered.push(it);
+    });
+
+    const nextLines = ordered.flatMap((it) => lines.slice(it.start, it.end));
+    lines.splice(list.start, list.end - list.start, ...nextLines);
+    writeFileSync(list.absPath, lines.join(eol), "utf8");
+
+    return this.getList(list.name);
   }
 }

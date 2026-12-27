@@ -92,6 +92,14 @@ export function createDefinitionBadgeEl(
   return badge;
 }
 
+export function createListBadgeEl(name: string): HTMLElement {
+  const badge = document.createElement("span");
+  badge.className = "oi-list-badge";
+  badge.createSpan({ cls: "oi-list-badge-sigil", text: "$" });
+  badge.createSpan({ cls: "oi-list-badge-name", text: name });
+  return badge;
+}
+
 export function createReferenceLinkEl(
   label: string,
   def: IssueDefinition | null,

@@ -31,6 +31,27 @@
   font-weight: 700;
 }
 
+.oi-list-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 1px 7px;
+  border-radius: 5px;
+  font-size: var(--font-ui-small, 13px);
+  font-style: normal;
+  font-weight: 600;
+  line-height: 1.25;
+  vertical-align: baseline;
+  background-color: color-mix(in srgb, var(--color-cyan, #38bdf8) 14%, var(--background-secondary));
+  border: 1px solid color-mix(in srgb, var(--color-cyan, #38bdf8) 38%, var(--background-modifier-border));
+  color: var(--text-normal);
+}
+
+.oi-list-badge-sigil {
+  color: var(--color-cyan, #38bdf8);
+  font-weight: 700;
+}
+
 .oi-issue-priority {
   font-weight: 600;
   text-transform: uppercase;

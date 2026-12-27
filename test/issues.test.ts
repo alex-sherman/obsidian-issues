@@ -7,6 +7,8 @@ import {
   findTrackerByPrefix,
   findTrackerForFile,
   matchAutoMintTrigger,
+  parseFlatListItems,
+  parseListHeading,
   parseTaskDefinition,
   setIssueCheckedOnLine,
   setSectionCheckboxAtIndex,
@@ -295,5 +297,40 @@ describe("IssueIndex & filterAndSortIssues", () => {
         sort: "id-asc",
       }).map((i) => i.id)
     ).toEqual([1316, 1574]);
+  });
+});
+
+describe("parseListHeading & parseFlatListItems", () => {
+  test("parses [$name] tags on headings only and ignores non-headings or inline code", () => {
+    const h = parseListHeading("## Sprint Queue [$todo]");
+    expect(h?.name).toBe("todo");
+    expect(h?.title).toBe("Sprint Queue");
+
+    expect(parseListHeading("### Home [$home-errands]")?.name).toBe("home-errands");
+    expect(parseListHeading("- [ ] Not a heading [$todo]")).toBeNull();
+    expect(parseListHeading("Plain text [$todo]")).toBeNull();
+    expect(parseListHeading("## Inline `[$todo]` code")).toBeNull();
+  });
+
+  test("extracts flat list items directly under a heading including mixed defs, refs, and sub-bullets", () => {
+    const lines = [
+      "## Queue [$todo]",
+      "- !#1104",
+      "- [ ] Inline task [fm#1200]",
+      "  - sub-detail",
+      "- #1180",
+      "",
+      "Unrelated notes",
+      "- !#9999",
+    ];
+
+    const parsed = parseFlatListItems(lines, 0);
+    expect(parsed.start).toBe(1);
+    expect(parsed.end).toBe(5);
+    expect(parsed.items.length).toBe(3);
+    expect(parsed.items[0].ref?.id).toBe(1104);
+    expect(parsed.items[1].def?.id).toBe(1200);
+    expect(parsed.items[1].end - parsed.items[1].start).toBe(2);
+    expect(parsed.items[2].ref?.id).toBe(1180);
   });
 });

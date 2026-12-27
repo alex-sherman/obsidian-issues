@@ -8,10 +8,11 @@ import {
   findTrackerForFile,
   getFencedLines,
   matchAutoMintTrigger,
+  parseListHeading,
   parseTaskDefinition,
   type IssueDefinition,
 } from "./parser";
-import { createDefinitionBadgeEl } from "./popover";
+import { createDefinitionBadgeEl, createListBadgeEl } from "./popover";
 
 class IssueDefWidget extends WidgetType {
   constructor(
@@ -33,6 +34,21 @@ class IssueDefWidget extends WidgetType {
   }
   toDOM(): HTMLElement {
     return createDefinitionBadgeEl(this.id, this.priority, this.checked, this.kind);
+  }
+  ignoreEvent(): boolean {
+    return false;
+  }
+}
+
+class ListTagWidget extends WidgetType {
+  constructor(private name: string) {
+    super();
+  }
+  eq(other: WidgetType): boolean {
+    return other instanceof ListTagWidget && other.name === this.name;
+  }
+  toDOM(): HTMLElement {
+    return createListBadgeEl(this.name);
   }
   ignoreEvent(): boolean {
     return false;
@@ -170,6 +186,17 @@ export function createLivePreviewExtension(plugin: ObsidianIssuesPlugin): unknow
                 to: line.from + def.tagEnd,
                 deco: Decoration.replace({
                   widget: new IssueDefWidget(def.id, def.priority, def.checked, def.kind),
+                }),
+              });
+            }
+
+            const listTag = fileTracker ? parseListHeading(line.text) : null;
+            if (listTag && !selectionOverlaps(state, line.from + listTag.tagStart, line.from + listTag.tagEnd)) {
+              pending.push({
+                from: line.from + listTag.tagStart,
+                to: line.from + listTag.tagEnd,
+                deco: Decoration.replace({
+                  widget: new ListTagWidget(listTag.name),
                 }),
               });
             }

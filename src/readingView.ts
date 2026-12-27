@@ -6,10 +6,11 @@ import {
   findTrackerForFile,
   parseTagFlags,
 } from "./parser";
-import { createDefinitionBadgeEl } from "./popover";
+import { createDefinitionBadgeEl, createListBadgeEl } from "./popover";
 
-const SKIP_SELECTOR = "code, pre, a, script, style, .oi-issue-def, .oi-issue-link, .oi-issue-card";
+const SKIP_SELECTOR = "code, pre, a, script, style, .oi-issue-def, .oi-list-badge, .oi-issue-link, .oi-issue-card";
 const DEF_BRACKET_RE = /\[([xchmlbf]{0,3})#(\d+)\]/i;
+const LIST_BRACKET_RE = /\[\$([A-Za-z][A-Za-z0-9_-]*)\]/;
 
 export function createReadingViewPostProcessor(plugin: ObsidianIssuesPlugin): MarkdownPostProcessor {
   return (el, ctx) => {
@@ -37,6 +38,24 @@ export function createReadingViewPostProcessor(plugin: ObsidianIssuesPlugin): Ma
           frag.appendChild(
             createDefinitionBadgeEl(Number.parseInt(m[2], 10), flags.priority, checked, flags.kind)
           );
+          if (m.index + m[0].length < text.length) {
+            frag.appendChild(document.createTextNode(text.slice(m.index + m[0].length)));
+          }
+          node.parentNode?.replaceChild(frag, node);
+          break;
+        }
+      }
+
+      for (const heading of Array.from(el.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6"))) {
+        for (const node of Array.from(heading.childNodes)) {
+          if (node.nodeType !== Node.TEXT_NODE) continue;
+          const text = node.nodeValue || "";
+          const m = LIST_BRACKET_RE.exec(text);
+          if (!m) continue;
+
+          const frag = document.createDocumentFragment();
+          if (m.index > 0) frag.appendChild(document.createTextNode(text.slice(0, m.index)));
+          frag.appendChild(createListBadgeEl(m[1]));
           if (m.index + m[0].length < text.length) {
             frag.appendChild(document.createTextNode(text.slice(m.index + m[0].length)));
           }

@@ -109,11 +109,77 @@ const TOOLS = [
       },
     },
   },
+  {
+    name: "lists_list",
+    description: `List all named issue lists (headings tagged with [$name]) in project "${store.prefix}".`,
+    inputSchema: {
+      type: "object",
+      properties: {},
+    },
+  },
+  {
+    name: "lists_get",
+    description: `Get the ordered items in an existing named list ([$name]) in "${store.prefix}". ${LINK_RULE}`,
+    inputSchema: {
+      type: "object",
+      required: ["list"],
+      properties: {
+        list: { type: "string", description: 'List name with or without "$" (e.g. "todo" or "$todo").' },
+      },
+    },
+  },
+  {
+    name: "lists_add",
+    description: `Add an existing issue (as "- !#123") or mint a new issue directly into an existing named list ([$name]) in "${store.prefix}". Creates the flat list under the heading if none exists. Never creates new lists. ${LINK_RULE}`,
+    inputSchema: {
+      type: "object",
+      required: ["list"],
+      properties: {
+        list: { type: "string", description: 'Existing list name (e.g. "todo" or "$todo").' },
+        id: { type: "string", description: `Existing issue ID/ref to add as a bullet card (e.g. "1104", "#1104", "${store.prefix}#1104"). Mutually exclusive with title.` },
+        title: { type: "string", description: "Title for a newly minted issue definition to insert into the list. Mutually exclusive with id." },
+        kind: { type: "string", enum: ["B", "F"], description: "Optional type for a newly minted issue: B (bug) or F (feature)." },
+        priority: { type: "string", enum: ["C", "H", "M", "L"], description: "Optional priority for a newly minted issue (C/H/M/L)." },
+        checkbox: { type: "boolean", default: true, description: "When minting a new issue, use '- [ ]' checkbox (default true) or '-' bullet." },
+        embed: { type: "boolean", default: true, description: "When adding an existing issue ref, render as card '- !#123' (default true) or link '- #123'." },
+        position: { type: "integer", minimum: 0, description: "Optional 0-based insertion index (defaults to end of list)." },
+      },
+    },
+  },
+  {
+    name: "lists_remove",
+    description: `Remove an issue (reference or inline definition) from an existing named list ([$name]) in "${store.prefix}".`,
+    inputSchema: {
+      type: "object",
+      required: ["list", "id"],
+      properties: {
+        list: { type: "string", description: 'Existing list name (e.g. "todo" or "$todo").' },
+        id: { type: "string", description: `Issue ID/ref to remove from the list (e.g. "1104" or "${store.prefix}#1104").` },
+      },
+    },
+  },
+  {
+    name: "lists_reorder",
+    description: `Reorder items in an existing named list ([$name]) in "${store.prefix}". Items listed in "order" are placed first in that exact sequence; remaining items keep their relative order after them.`,
+    inputSchema: {
+      type: "object",
+      required: ["list", "order"],
+      properties: {
+        list: { type: "string", description: 'Existing list name (e.g. "todo" or "$todo").' },
+        order: {
+          type: "array",
+          items: { type: "string" },
+          description: 'Ordered list of issue IDs/refs (e.g. ["#1180", "#1104"]).',
+        },
+      },
+    },
+  },
 ];
 
 const INSTRUCTIONS = [
   `This MCP server exposes Obsidian issues strictly for project "${store.prefix}" (vault "${store.vaultName}").`,
   `Issues in markdown use bracket tags with optional flags before #: x (checked), b/f (bug/feature), c/h/m/l (priority), e.g. [bm#123], [fh#123], [xbm#123], [m#123], [#123].`,
+  `Named lists are headings tagged with [$name] (e.g. ## Backlog [$todo]) with a flat list of issue definitions and/or card refs (- !#123) directly underneath.`,
   LINK_RULE,
 ].join(" ");
 
@@ -154,6 +220,27 @@ function handleToolCall(name: string, args: Record<string, unknown>): unknown {
         checked: typeof args.checked === "boolean" ? args.checked : undefined,
         body: typeof args.body === "string" ? args.body : undefined,
       });
+    case "lists_list":
+      return store.listLists();
+    case "lists_get":
+      return store.getList(String(args.list ?? ""));
+    case "lists_add":
+      return store.addToList(String(args.list ?? ""), {
+        id: args.id as string | number | undefined,
+        title: typeof args.title === "string" ? args.title : undefined,
+        kind: args.kind as string | undefined,
+        priority: args.priority as string | undefined,
+        checkbox: typeof args.checkbox === "boolean" ? args.checkbox : true,
+        embed: typeof args.embed === "boolean" ? args.embed : true,
+        position: typeof args.position === "number" ? args.position : undefined,
+      });
+    case "lists_remove":
+      return store.removeFromList(String(args.list ?? ""), args.id as string | number);
+    case "lists_reorder":
+      return store.reorderList(
+        String(args.list ?? ""),
+        Array.isArray(args.order) ? (args.order as Array<string | number>) : []
+      );
     default:
       throw new Error(`Unknown tool: ${name}`);
   }
