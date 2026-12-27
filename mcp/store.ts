@@ -128,7 +128,7 @@ export class ProjectIssueStore {
     if (match) return match;
 
     const folder = normalizeFolderPath(project);
-    return { folder, prefix: defaultPrefixForFolder(folder), nextId: 1 };
+    return { folder, prefix: defaultPrefixForFolder(folder) };
   }
 
   private readDataJson(): IssuesPluginSettings | null {
@@ -535,16 +535,18 @@ export class ProjectIssueStore {
 
   private allocateAndPersistNextId(): number {
     const maxExisting = this.scanProject().reduce((m, d) => Math.max(m, d.id), 0);
-    const saved = this.readDataJson();
-    const tracker = saved?.trackers?.find(
-      (t) =>
-        t.prefix.trim().toLowerCase() === this.prefix.toLowerCase() ||
-        normalizeFolderPath(t.folder).toLowerCase() === this.projectFolder.toLowerCase()
-    );
+    const saved = this.readDataJson() as
+      | (IssuesPluginSettings & { trackers?: Array<TrackerConfig & { nextId?: number }> })
+      | null;
+    const legacyMax = saved?.trackers?.reduce((m, t) => Math.max(m, Number(t.nextId) || 0), 0) ?? 0;
+    const savedNext = Number(saved?.nextId) || legacyMax || 1;
 
-    const next = Math.max(tracker?.nextId ?? 1, maxExisting + 1, 1);
-    if (saved && tracker) {
-      tracker.nextId = next + 1;
+    const next = Math.max(savedNext, maxExisting + 1, 1);
+    if (saved) {
+      saved.nextId = next + 1;
+      if (saved.trackers) {
+        for (const t of saved.trackers) delete t.nextId;
+      }
       writeFileSync(this.dataJsonPath, JSON.stringify(saved, null, 2), "utf8");
     }
     return next;

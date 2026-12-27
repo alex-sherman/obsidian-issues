@@ -12,6 +12,7 @@ import {
   serializeIssueMetadataMap,
   type IssueDefinition,
   type IssueMetadataMap,
+  type IssuesPluginSettings,
   type TrackerConfig,
 } from "./parser";
 
@@ -259,6 +260,16 @@ export class IssueIndex {
     return tracker ? (this.byTracker.get(normalizeFolderPath(tracker.folder).toLowerCase())?.get(id) ?? null) : null;
   }
 
+  getMaxId(): number {
+    let max = 0;
+    for (const map of this.byTracker.values()) {
+      for (const id of map.keys()) {
+        if (id > max) max = id;
+      }
+    }
+    return max;
+  }
+
   getMaxIdForFolder(folder: string): number {
     const map = this.byTracker.get(normalizeFolderPath(folder).toLowerCase());
     return map ? Math.max(0, ...map.keys()) : 0;
@@ -276,9 +287,9 @@ export class IssueIndex {
     return Array.from(this.byTracker.values()).flatMap((m) => Array.from(m.values()));
   }
 
-  allocateNextId(tracker: TrackerConfig): number {
-    const next = Math.max(tracker.nextId, this.getMaxIdForFolder(tracker.folder) + 1, 1);
-    tracker.nextId = next + 1;
+  allocateNextId(settings: IssuesPluginSettings): number {
+    const next = Math.max(settings.nextId, this.getMaxId() + 1, 1);
+    settings.nextId = next + 1;
     return next;
   }
 }

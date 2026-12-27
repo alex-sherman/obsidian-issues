@@ -142,7 +142,7 @@ export function createLivePreviewExtension(plugin: ObsidianIssuesPlugin): unknow
         const trigger = matchAutoMintTrigger(line.text, range.from - line.from);
         if (!trigger || getFencedLineNumbers(state, line.number).has(line.number - 1)) return;
 
-        const nextId = plugin.index.allocateNextId(tracker);
+        const nextId = plugin.index.allocateNextId(plugin.settings);
         const insert = `[${trigger.prefixCode}#${nextId}]`;
         void plugin.saveSettings();
         void plugin.index.recordCreated(tracker.folder, nextId);

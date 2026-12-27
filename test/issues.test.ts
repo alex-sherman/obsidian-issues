@@ -12,6 +12,7 @@ import {
   parseTaskDefinition,
   setIssueCheckedOnLine,
   setSectionCheckboxAtIndex,
+  type IssuesPluginSettings,
   type TrackerConfig,
 } from "../src/parser";
 
@@ -212,9 +213,9 @@ describe("matchAutoMintTrigger", () => {
 
 describe("tracker matching", () => {
   const trackers: TrackerConfig[] = [
-    { folder: "Work", prefix: "Work", nextId: 10 },
-    { folder: "Work/Mobile", prefix: "Mob", nextId: 50 },
-    { folder: "App", prefix: "App", nextId: 1600 },
+    { folder: "Work", prefix: "Work" },
+    { folder: "Work/Mobile", prefix: "Mob" },
+    { folder: "App", prefix: "App" },
   ];
 
   test("picks longest matching folder for nested trackers", () => {
@@ -244,19 +245,23 @@ describe("IssueIndex & filterAndSortIssues", () => {
       "Work/TODO.md": "- [ ] Update docs [#12]",
     };
 
-    const trackers: TrackerConfig[] = [
-      { folder: "App", prefix: "App", nextId: 1 },
-      { folder: "Work", prefix: "Work", nextId: 1 },
-    ];
+    const settings: IssuesPluginSettings = {
+      nextId: 1,
+      trackers: [
+        { folder: "App", prefix: "App" },
+        { folder: "Work", prefix: "Work" },
+      ],
+    };
 
     const fakeVault = {
       getMarkdownFiles: () => Object.keys(files).map((path) => ({ path })),
       cachedRead: async (file: { path: string }) => files[file.path] ?? "",
     };
 
-    const index = new IssueIndex(fakeVault as never, () => trackers);
+    const index = new IssueIndex(fakeVault as never, () => settings.trackers);
     await index.rebuildAll();
 
+    expect(index.getMaxId()).toBe(1574);
     expect(index.getMaxIdForFolder("App")).toBe(1574);
     expect(index.getCountForFolder("App")).toBe(2);
 
@@ -269,9 +274,9 @@ describe("IssueIndex & filterAndSortIssues", () => {
     expect(cross?.filePath).toBe("App/Backlog.md");
     expect(cross?.title).toBe("Onboarding");
 
-    expect(index.allocateNextId(trackers[0])).toBe(1575);
-    expect(index.allocateNextId(trackers[0])).toBe(1576);
-    expect(trackers[0].nextId).toBe(1577);
+    expect(index.allocateNextId(settings)).toBe(1575);
+    expect(index.allocateNextId(settings)).toBe(1576);
+    expect(settings.nextId).toBe(1577);
 
     const appIssues = index.getIssuesForFolder("App");
     expect(

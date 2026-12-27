@@ -124,24 +124,25 @@ export default class ObsidianIssuesPlugin extends Plugin {
 
   async rescanAll(): Promise<void> {
     await this.index.rebuildAll();
-    let changed = false;
-    for (const tracker of this.settings.trackers) {
-      const maxExisting = this.index.getMaxIdForFolder(tracker.folder);
-      if (maxExisting >= tracker.nextId) {
-        tracker.nextId = maxExisting + 1;
-        changed = true;
-      }
+    const maxExisting = this.index.getMaxId();
+    if (maxExisting >= this.settings.nextId) {
+      this.settings.nextId = maxExisting + 1;
+      await this.saveSettings();
     }
-    if (changed) await this.saveSettings();
   }
 
   async loadSettings(): Promise<void> {
-    const saved = (await this.loadData()) as Partial<IssuesPluginSettings> | null;
+    const saved = (await this.loadData()) as {
+      nextId?: number;
+      trackers?: Array<{ folder?: string; prefix?: string; nextId?: number }>;
+    } | null;
+    const rawTrackers = saved?.trackers ?? [];
+    const maxLegacyNextId = rawTrackers.reduce((m, t) => Math.max(m, Number(t.nextId) || 0), 1);
     this.settings = {
-      trackers: (saved?.trackers ?? []).map((t) => ({
+      nextId: Math.max(1, Number(saved?.nextId) || maxLegacyNextId),
+      trackers: rawTrackers.map((t) => ({
         folder: normalizeFolderPath(t.folder ?? ""),
         prefix: (t.prefix ?? "").trim(),
-        nextId: Math.max(1, Number(t.nextId) || 1),
       })),
     };
   }

@@ -1,14 +1,15 @@
 export interface TrackerConfig {
   folder: string;
   prefix: string;
-  nextId: number;
 }
 
 export interface IssuesPluginSettings {
+  nextId: number;
   trackers: TrackerConfig[];
 }
 
 export const DEFAULT_SETTINGS: IssuesPluginSettings = {
+  nextId: 1,
   trackers: [],
 };
 

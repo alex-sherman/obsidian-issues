@@ -47,10 +47,36 @@ export class IssuesSettingTab extends PluginSettingTab {
     containerEl.empty();
 
     new Setting(containerEl)
-      .setName("Tracked folders")
+      .setName("Next issue ID")
       .setDesc(
-        "Each folder has its own monotonic counter. Inside a folder use #123; from anywhere else use Prefix#123."
+        `Shared across all tracked folders in this vault (current max #${this.plugin.index.getMaxId()}).`
       )
+      .addText((text) => {
+        text.inputEl.classList.add("oi-tracker-input-next");
+        text.inputEl.type = "number";
+        text.inputEl.min = "1";
+        text
+          .setPlaceholder("Next #")
+          .setValue(String(this.plugin.settings.nextId))
+          .onChange(async (v) => {
+            const parsed = Number.parseInt(v, 10);
+            if (Number.isFinite(parsed) && parsed >= 1) {
+              this.plugin.settings.nextId = parsed;
+              await this.plugin.saveSettings();
+            }
+          });
+      })
+      .addButton((btn) =>
+        btn.setIcon("refresh-cw").setTooltip("Rescan all tracked folders").onClick(async () => {
+          await this.plugin.rescanAll();
+          new Notice(`Rescanned vault (next #${this.plugin.settings.nextId})`);
+          this.display();
+        })
+      );
+
+    new Setting(containerEl)
+      .setName("Tracked folders")
+      .setDesc("Inside a folder use #123; from anywhere else use Prefix#123.")
       .setHeading();
 
     const trackers = this.plugin.settings.trackers;
@@ -89,27 +115,6 @@ export class IssuesSettingTab extends PluginSettingTab {
         });
       });
 
-      row.addText((text) => {
-        text.inputEl.classList.add("oi-tracker-input-next");
-        text.inputEl.type = "number";
-        text.inputEl.min = "1";
-        text.setPlaceholder("Next #").setValue(String(tracker.nextId)).onChange(async (v) => {
-          const parsed = Number.parseInt(v, 10);
-          if (Number.isFinite(parsed) && parsed >= 1) {
-            tracker.nextId = parsed;
-            await this.plugin.saveSettings();
-          }
-        });
-      });
-
-      row.addButton((btn) =>
-        btn.setIcon("refresh-cw").setTooltip("Rescan folder").onClick(async () => {
-          await this.plugin.rescanAll();
-          new Notice(`Rescanned ${tracker.folder || "vault"} (next #${tracker.nextId})`);
-          this.display();
-        })
-      );
-
       row.addButton((btn) =>
         btn.setIcon("trash").setTooltip("Remove tracker").setWarning().onClick(async () => {
           trackers.splice(i, 1);
@@ -142,11 +147,11 @@ export class IssuesSettingTab extends PluginSettingTab {
       return;
     }
 
-    const tracker = { folder, prefix: defaultPrefixForFolder(folder), nextId: 1 };
+    const tracker = { folder, prefix: defaultPrefixForFolder(folder) };
     this.plugin.settings.trackers.push(tracker);
     await this.plugin.rescanAll();
     await this.plugin.saveSettings();
-    new Notice(`Added tracker "${tracker.prefix}" (next #${tracker.nextId})`);
+    new Notice(`Added tracker "${tracker.prefix}" (next #${this.plugin.settings.nextId})`);
     this.display();
   }
 }

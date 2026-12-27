@@ -17,9 +17,10 @@ function makeTempVault(): string {
   writeFileSync(
     join(root, ".obsidian", "plugins", "obsidian-issues", "data.json"),
     JSON.stringify({
+      nextId: 1200,
       trackers: [
-        { folder: "App", prefix: "App", nextId: 1200 },
-        { folder: "Private", prefix: "Private", nextId: 50 },
+        { folder: "App", prefix: "App" },
+        { folder: "Private", prefix: "Private" },
       ],
     }),
     "utf8"
@@ -104,7 +105,16 @@ describe("ProjectIssueStore (MCP)", () => {
     const data = JSON.parse(
       readFileSync(join(vault, ".obsidian", "plugins", "obsidian-issues", "data.json"), "utf8")
     );
-    expect(data.trackers[0].nextId).toBe(1201);
+    expect(data.nextId).toBe(1201);
+
+    // Another project shares the same global nextId counter
+    const privateStore = new ProjectIssueStore({ vaultPath: vault, project: "Private", vaultName: "MyVault" });
+    const privCreated = privateStore.createIssue({ file: "Secret.md", title: "Follow up" });
+    expect(privCreated.id).toBe(1201);
+    const dataAfter = JSON.parse(
+      readFileSync(join(vault, ".obsidian", "plugins", "obsidian-issues", "data.json"), "utf8")
+    );
+    expect(dataAfter.nextId).toBe(1202);
   });
 
   test("updates kind, priority, title, and checkbox state in place", () => {
@@ -306,10 +316,11 @@ describe("ProjectIssueStore (MCP)", () => {
     writeFileSync(
       join(vault, ".obsidian", "plugins", "obsidian-issues", "data.json"),
       JSON.stringify({
+        nextId: 1200,
         trackers: [
-          { folder: "", prefix: "Root", nextId: 10 },
-          { folder: "App", prefix: "App", nextId: 1200 },
-          { folder: "Private", prefix: "Private", nextId: 50 },
+          { folder: "", prefix: "Root" },
+          { folder: "App", prefix: "App" },
+          { folder: "Private", prefix: "Private" },
         ],
       }),
       "utf8"
